@@ -26,10 +26,18 @@
  * voice; the player's `sound`). However the modal closes (Done, ×, Esc /
  * ○, a click outside) it reports `onClose`, so the viewport can go back to
  * where it was before the modal framed the entity.
+ *
+ * Undo: ⌘Z / ⇧⌘Z (wherever the keyboard focus is while it is open), the
+ * pad's L2 + ←/→ (as in the level) or L3 / R3, walk back each edit of this
+ * opening, never past it. As it closes, everything this opening did folds
+ * into ONE step of the level's history (UndoManager.squash), and — the
+ * song changed — each staff's incomplete last measure is completed with
+ * rests (model/fillMeasure), a step of its own after it.
  */
 import NotationEditor, { repairTies } from 'editor/ui/NotationEditor';
 import PadFocus from 'editor/input/PadFocus';
 import mergeVoices, { midiOf } from 'editor/model/mergeVoices';
+import fillLastMeasure from 'editor/model/fillMeasure';
 import { Sequencer } from 'resound-sound';
 import { createEditorVoice } from 'editor/audio/SongAudition';
 
@@ -166,6 +174,8 @@ export default class SongEditorModal {
     this._isOpen = true;
     this._undoSteps = 0;
     this._redoSteps = 0;
+    // The song as it opened: closing fills the last measure only if it changed
+    this._songAtOpen = JSON.stringify(entity.data.song ?? []);
 
     // Determine entity type info
     const typeName = entity.type.charAt(0).toUpperCase() + entity.type.slice(1);
@@ -236,8 +246,9 @@ export default class SongEditorModal {
 
     this._backdropEl.appendChild(modalEl);
 
-    // Event listeners
-    this._backdropEl.addEventListener('keydown', this._handleKeyDown);
+    // Event listeners. The keys on the document: Esc and ⌘Z reach the
+    // modal wherever the focus is (a click on its frame leaves it nowhere)
+    document.addEventListener('keydown', this._handleKeyDown);
     this._backdropEl.addEventListener('click', this._handleBackdropClick);
 
     // Prevent clicks inside the modal from closing it; a click outside the
@@ -605,6 +616,13 @@ export default class SongEditorModal {
     if (!this._isOpen) return false;
     const manager = this._undoManager;
     if (redo ? !this._redoSteps || !manager.canRedo() : !this._undoSteps || !manager.canUndo()) {
+      if (this._notationEditor) {
+        this._notationEditor.showStatus(
+          redo
+            ? 'Nothing to redo'
+            : 'Nothing to undo since this song opened (the level’s ⌘Z, once it closes, undoes earlier edits)'
+        );
+      }
       return false;
     }
     if (redo) {
@@ -739,6 +757,7 @@ export default class SongEditorModal {
   close() {
     if (!this._isOpen) return;
 
+    this._finishSession();
     this._isOpen = false;
     this._panel = null;
 
@@ -749,8 +768,8 @@ export default class SongEditorModal {
     }
 
     // Remove backdrop from DOM
+    document.removeEventListener('keydown', this._handleKeyDown);
     if (this._backdropEl && this._backdropEl.parentNode) {
-      this._backdropEl.removeEventListener('keydown', this._handleKeyDown);
       this._backdropEl.removeEventListener('click', this._handleBackdropClick);
       this._backdropEl.parentNode.removeChild(this._backdropEl);
       this._backdropEl = null;
@@ -766,6 +785,29 @@ export default class SongEditorModal {
     if (viewport) {
       viewport.focus();
     }
+  }
+
+  /**
+   * Closing: this opening's edits become ONE step of the level's history
+   * (however many notes it took; what was undone in it folds into one redo),
+   * then — if the song changed — every staff's incomplete last measure is
+   * completed with rests, in the level's time signature: a step of its own,
+   * so the level's ⌘Z takes the rests off first. A song only looked at is
+   * left as it was (an older level's songs don't change under it).
+   */
+  _finishSession() {
+    this._undoManager.squash(this._undoSteps, this._redoSteps);
+    this._undoSteps = 0;
+    this._redoSteps = 0;
+    const entity = this._undoManager.getEntity(this._entityId);
+    if (!entity || JSON.stringify(entity.data.song ?? []) === this._songAtOpen) return;
+    const { timeSignature } = this._undoManager.getMetadata();
+    const { song, rests } = fillLastMeasure(
+      entity.data.song,
+      timeSignature !== undefined ? timeSignature : [4, 4]
+    );
+    if (rests > 0)
+      this._undoManager.updateEntity(this._entityId, { data: { ...entity.data, song } });
   }
 
   dispose() {
@@ -853,6 +895,7 @@ export default class SongEditorModal {
   }
 
   _onKeyDown(e) {
+    if (!this._isOpen) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -862,11 +905,14 @@ export default class SongEditorModal {
       return;
     }
     // Undo / redo the song's edits (the staff leaves ⌘ keys alone). Not
-    // while a field of the modal has the keys: the clef dropdown's own.
-    const key = e.key.toLowerCase();
+    // while a field has the keys: the clef dropdown's own, a text field's.
+    const key = (e.key || '').toLowerCase();
     if ((e.metaKey || e.ctrlKey) && !e.altKey && (key === 'z' || (key === 'y' && e.ctrlKey))) {
-      if (e.target && e.target.tagName === 'SELECT') return;
+      const tag = e.target && e.target.tagName;
+      if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.target && e.target.isContentEditable) return;
       e.preventDefault();
+      e.stopPropagation();
       this.undo(key === 'y' || e.shiftKey);
     }
   }

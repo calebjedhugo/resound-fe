@@ -526,10 +526,10 @@ describe('Song Editor Integration', () => {
       const restGroups = svg.querySelectorAll('.rest');
       expect(restGroups.length).toBeGreaterThan(0);
 
-      // Entity data should still have the rest
+      // Entity data should still have the rest (closing completed its
+      // measure: a quarter, then a half)
       entity = env.undoManager.getEntity(id);
-      expect(entity.data.song.length).toBe(1);
-      expect(entity.data.song[0].pitch).toBeUndefined();
+      expect(entity.data.song).toEqual([{ length: '1/4' }, { length: '1/4' }, { length: '1/2' }]);
     });
 
     it('undo reverses rest insertion', () => {

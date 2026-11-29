@@ -66,6 +66,19 @@ describe('EditorGamepad in the song editor', () => {
     expect(actions).toEqual(['palettePrev', 'paletteNext', 'noteShorter', 'noteLonger']);
   });
 
+  it('L2 + ←/→ undo / redo there, as in the level (L3 / R3 too)', () => {
+    set('l2', true);
+    tap('left');
+    tap('right');
+    set('l2', false);
+    tap('l3');
+    tap('r3');
+    tap('left'); // plain ←: the edit cursor
+    expect(actions).toEqual(['undo', 'redo', 'undo', 'redo', 'left']);
+    const row = EDITOR_MAPPING['song+l2'].find(([button]) => button === 'leftright');
+    expect(row[1]).toMatch(/Undo \/ redo/);
+  });
+
   it('the legend says what L2+✕ does', () => {
     const row = EDITOR_MAPPING['song+l2'].find(([button]) => button === 'cross');
     expect(row[1]).toMatch(/new note before/);

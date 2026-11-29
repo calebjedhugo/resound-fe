@@ -79,10 +79,32 @@ Files (`ui/` + `model/`):
   game, and the entity lights for each note's sounding length). Play/Stop/Clear,
   the hint and the status line go in `controlsContainer` (the modal's
   footer).
-- **Undo in the modal**: ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Y; the pad's L3 / R3) in `SongEditorModal`
-  walk back only through the steps recorded since it opened (never into the
-  level behind it), then re-show the entity (`NotationEditor.setSong`, or a
-  rebuilt editor when the grand staff came or went).
+- **Undo in the modal**: ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Y; the pad's L2 + ←/→ as
+  in the level, or L3 / R3) in `SongEditorModal` walk back only through the
+  steps recorded since it opened (never into the level behind it; "Nothing
+  to undo since this song opened" says so), then re-show the entity
+  (`NotationEditor.setSong`, or a rebuilt editor when the grand staff came
+  or went). Its keys listen on the DOCUMENT while it is open (a click on
+  its frame left the focus on body, and ⌘Z reached nothing; 2026-11-28);
+  a text field keeps its own ⌘Z. **Closing** (`_finishSession`, every exit
+  goes through `close()`) folds the opening's steps into ONE level step
+  (`UndoManager.squash`; what was undone in it, one redo), then — only if
+  the song CHANGED since it opened — completes each staff's short last
+  measure with rests (`model/fillMeasure`, the level's time signature;
+  unmetered: none), a level step of its own (the level's ⌘Z takes the
+  rests off first). Rests by convention: complete the beat, then the
+  largest value on its own grid (4/4 after a beat: a quarter rest, then a half;
+  3/4: two quarters; 6/8 after an eighth: a quarter, then a dotted quarter;
+  12/8: a dotted half on the half bar); nothing below a 32nd. Songs have no
+  pickup (no `pickupBeats` in the game), so a short last measure is always
+  filled. **Trailing rests LENGTHEN the song as the game reads it**
+  (`targetTimeline.totalBeats`): a gate opens that much later, nothing else
+  may sound during them (in-window exclusivity), and a back-to-back
+  creature's `period` grows to the whole measure. Both filled: the loop
+  holds as before, one measure long. Mixed, it breaks: a filled gate never
+  opens for a back-to-back singer of the unfilled copy (its next loop lands
+  in the rests); an unfilled gate opens for ~¼ beat a loop for a filled
+  one (measured 2026-11-28). Open both songs so both fill.
 - **SongModel.js** (`model/`) — pure measure-aware editing model (cursor, transpose, dot, chords).
 - **RhythmPalette.js** — 32nd … whole (shortest to longest, MuseScore's
   order, ruled 2026-11-24: keys 2 = 32nd, 3 = 16th, 4 = 8th, 5 = quarter,
@@ -495,7 +517,7 @@ help read — change it there. Context (`EditorApp.padContext()`): song editor
   the way), □ note → rest → gone, L2+↑/↓ accidental of the
   note under the pitch cursor, L1/R1 the PALETTE only, a card left / right
   (32nd … whole, dot, tie: R1 is longer), L2+L1 / R2+R1 the note at the
-  cursor shorter / longer (the palette's way), L3 undo, R3 redo,
+  cursor shorter / longer (the palette's way), L3 / L2+← undo, R3 / L2+→ redo,
   L2+✕ a new note BEFORE the entry the cursor is on (past the end:
   appended, as ✕), △ play/stop, Share other staff, Options the popover
   (clef, copy a song from any other gate / creature / fountain, Clear;

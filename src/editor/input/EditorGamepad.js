@@ -140,12 +140,13 @@ export const EDITOR_MAPPING = {
     ['triangle', 'Play / stop (the creature lights)'],
     ['l2', 'Hold: insert a note, accidental, note duration'],
     ['r2', 'Hold: a rest, note duration'],
-    ['l3/r3', 'Undo / redo'],
+    ['l3/r3', 'Undo / redo (also L2 + ←/→, as in the level)'],
     ['options', 'Clef, copy another song (gate / creature), Clear… (the popover)'],
     ['share', 'Other staff (grand staff)'],
     ['circle', 'Close'],
   ],
   'song+l2': [
+    ['leftright', 'Undo / redo (what this song editor did)'],
     ['updown', 'Accidental of the note there: ♯ / ♭'],
     ['cross', 'A new note before the one the cursor is on (at the end: after it)'],
     ['l1/r1', 'The note: shorter / longer'],
@@ -183,6 +184,9 @@ const SONG_ACTIONS = {
   circle: 'close',
 };
 const SONG_ACTIONS_L2 = {
+  // Undo / redo on the level's own binding (L2 + ←/→), besides L3 / R3
+  left: 'undo',
+  right: 'redo',
   up: 'sharpen',
   down: 'flatten',
   cross: 'insertNote',

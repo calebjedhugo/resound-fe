@@ -452,7 +452,7 @@ export default class NotationEditor {
       this._polyphonic ? '⇧-click: add to the chord' : null,
       this._isGrandStaff ? 'Tab / ⇧Tab other staff' : null,
       'Space play/stop',
-      '⌘Z undo',
+      '⌘Z undo, ⇧⌘Z redo',
     ]
       .filter(Boolean)
       .join(' · ');
@@ -483,6 +483,11 @@ export default class NotationEditor {
   /** What the status line says now ('' if nothing). */
   get status() {
     return this._statusEl ? this._statusEl.textContent : '';
+  }
+
+  /** Say something in the status line (the modal's: nothing to undo). */
+  showStatus(message) {
+    this._status(message);
   }
 
   /**

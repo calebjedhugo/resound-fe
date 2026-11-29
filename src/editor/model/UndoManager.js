@@ -97,6 +97,27 @@ export default class UndoManager {
   }
 
   /**
+   * Fold the newest `undoCount` undo steps into ONE (the state before the
+   * first of them stays, the ones between go) and the newest `redoCount`
+   * redo steps into one (the furthest forward stays). The model is not
+   * touched and no change fires. The song editor folds what one opening of
+   * it did into one level step as it closes (SongEditorModal).
+   * @param {number} undoCount
+   * @param {number} [redoCount]
+   */
+  squash(undoCount, redoCount = 0) {
+    const fold = (stack, count) => {
+      const n = Math.min(count, stack.length);
+      if (n > 1) stack.length -= n - 1; // the deepest of the n is kept
+    };
+    // An undo step is the state BEFORE its edit: the deepest of the newest
+    // is the state before them all. A redo step is the state an undo left:
+    // the deepest of the newest is the furthest forward.
+    fold(this._undoStack, undoCount);
+    fold(this._redoStack, redoCount);
+  }
+
+  /**
    * Register a callback fired after every model mutation (including
    * undo/redo). Used to trigger autosave/validation centrally rather
    * than wiring each panel. Direct model replacement (loading a level)
