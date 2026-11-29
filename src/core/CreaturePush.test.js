@@ -3,7 +3,7 @@
  * be able to push the creatures, but the creatures cannot be pushed into an
  * open gate."). Walking into a creature carries it along the motion under
  * its own collision rules; one that can't move blocks the player as before;
- * an open gate is a wall to a pushed creature (only to a pushed one).
+ * an open gate is a wall to it, as to every creature move.
  *
  * Fixture creature-push (world = grid x 3): the creature at (15, 15), a
  * wall north of it at (15, 6) (south face z = 7.5), and a wall line at
@@ -127,11 +127,167 @@ describe('A pushed creature never enters a gate', () => {
     expect(inGateBox(creature)).toBe(false);
   });
 
-  it('its own drift still carries it into an open gate (only the push changed)', async () => {
+  it('nor does its own drift carry it into an open gate (no creature enters one by any means)', async () => {
     gate.open();
     creature.position.x = 21;
     creature.velocity.x = creature.maxSpeed; // a shove east, as a dissonance gives
-    await ctx.tick(500);
-    expect(inGateBox(creature)).toBe(true);
+    for (let t = 0; t < 500; t += 16) {
+      // eslint-disable-next-line no-await-in-loop
+      await ctx.tick(16);
+      expect(inGateBox(creature)).toBe(false);
+    }
+    expect(ctx.isGateOpen(gate)).toBe(true);
+    // It drifted up to the doorway's face and parked there
+    expect(creature.position.x).toBeGreaterThan(GATE_WEST_FACE - creature.size - 0.15);
+  });
+});
+
+/**
+ * Chain pushes (the designer, 2026-11-28: "A creature being pushed by the
+ * player should be able to push another creature."). Fixture
+ * creature-chain: the same walls and gate as creature-push (wall south
+ * face z = 7.5 north of x = 15; the "doorway" gate in the wall line at
+ * x = 22.5), three creatures that never hear each other (range 1).
+ */
+describe('A pushed creature pushes the creatures in its way', () => {
+  const TOUCH = 0.9 + 0.9; // two creature bodies
+  let first;
+  let second;
+  let third;
+  let doorway;
+
+  beforeEach(() => {
+    ctx.loadPuzzle('creature-chain');
+    [first, second, third] = ctx.getCreatures();
+    [doorway] = ctx.getGates();
+  });
+
+  const place = (c, x, z) => {
+    c.position.x = x;
+    c.position.z = z;
+  };
+  const gap = (a, b) => Math.hypot(a.position.x - b.position.x, a.position.z - b.position.z);
+  // A column north from (15, 15): first at the south end, the player behind it
+  const column = (...creatures) => {
+    creatures.forEach((c, i) => place(c, 15, 15 - i * (TOUCH + 0.05)));
+    ctx.setPlayerPosition({ x: 15, z: 15 + CONTACT + 0.05 });
+  };
+  const playerGap = (c) => {
+    const p = ctx.getPlayerPosition();
+    return Math.hypot(p.x - c.position.x, p.z - c.position.z);
+  };
+  const noOverlaps = (creatures) => {
+    for (let i = 0; i < creatures.length; i += 1) {
+      expect(playerGap(creatures[i])).toBeGreaterThanOrEqual(CONTACT - 1e-6);
+      for (let j = i + 1; j < creatures.length; j += 1) {
+        expect(gap(creatures[i], creatures[j])).toBeGreaterThanOrEqual(TOUCH - 1e-6);
+      }
+    }
+  };
+
+  it('two in a line: the first pushes the second along, both at the walking pace', async () => {
+    column(first, second);
+    const startZ = second.position.z;
+    await walk(['w'], 500, () => noOverlaps([first, second, third]));
+
+    expect(second.position.z).toBeLessThan(startZ - 1.5);
+    expect(second.position.x).toBeCloseTo(15, 5);
+    expect(gap(first, second)).toBeLessThan(TOUCH + 0.1); // kept in touch
+    expect(playerGap(first)).toBeLessThan(CONTACT + 0.1);
+  });
+
+  it('three in a line: down the whole chain', async () => {
+    column(first, second, third);
+    const startZ = third.position.z;
+    await walk(['w'], 500, () => noOverlaps([first, second, third]));
+
+    expect(third.position.z).toBeLessThan(startZ - 1.5);
+    expect(gap(second, third)).toBeLessThan(TOUCH + 0.1);
+    expect(gap(first, second)).toBeLessThan(TOUCH + 0.1);
+  });
+
+  it('a chain blocked by a wall stops whole, and the player behind it', async () => {
+    column(first, second, third);
+    await walk(['w'], 3000, () => {
+      noOverlaps([first, second, third]);
+      expect(third.position.z).toBeGreaterThanOrEqual(WALL_SOUTH_FACE + third.size - 1e-6);
+    });
+
+    // Stacked against the wall: front at its face, each behind the next
+    expect(third.position.z).toBeLessThan(WALL_SOUTH_FACE + third.size + 0.2);
+    expect(second.position.z).toBeLessThan(third.position.z + TOUCH + 0.2);
+    expect(first.position.z).toBeLessThan(second.position.z + TOUCH + 0.2);
+    expect(ctx.getPlayerPosition().z).toBeLessThan(first.position.z + CONTACT + 0.2);
+  });
+
+  it('a long step (a big frame) cannot carry a chain through a wall', () => {
+    place(third, 15, WALL_SOUTH_FACE + 0.9 + 0.6);
+    place(second, 15, third.position.z + TOUCH + 0.05);
+    place(first, 15, second.position.z + TOUCH + 0.05);
+    ctx.setPlayerPosition({ x: 15, z: first.position.z + CONTACT + 0.05 });
+    ctx.holdKey('w');
+    ctx.processMovement(3); // one 12-unit step: lands past the wall, unswept
+    ctx.releaseKey('w');
+
+    expect(third.position.z).toBeGreaterThanOrEqual(WALL_SOUTH_FACE + third.size - 1e-6);
+    expect(third.position.z).toBeLessThan(WALL_SOUTH_FACE + third.size + 0.3); // was pushed
+    noOverlaps([first, second, third]);
+    expect(ctx.getPlayerPosition().z).toBeGreaterThan(first.position.z);
+  });
+
+  it('a chain never pushes its front creature into an open gate', async () => {
+    doorway.open();
+    // A row east toward the doorway (west face x = 22.5)
+    place(second, 15, 15);
+    place(first, 15 - TOUCH - 0.05, 15);
+    ctx.setPlayerPosition({ x: first.position.x - CONTACT - 0.05, z: 15 });
+    await walk(['d'], 3000, () => {
+      expect(
+        CollisionDetector.checkCircleBoxCollision(second.position, 0.9, doorway.position, 1.5)
+      ).toBe(false);
+      noOverlaps([first, second, third]);
+    });
+
+    expect(ctx.isGateOpen(doorway)).toBe(true);
+    expect(second.position.x).toBeGreaterThan(GATE_WEST_FACE - second.size - 0.2); // got there
+    expect(first.position.x).toBeLessThan(second.position.x - TOUCH + 1e-6);
+  });
+
+  it('pushed into a pair side by side, it pushes both', async () => {
+    place(first, 15, 15);
+    place(second, 15 - 0.95, 15 - 1.6); // ahead-left and ahead-right, apart
+    place(third, 15 + 0.95, 15 - 1.6);
+    ctx.setPlayerPosition({ x: 15, z: 15 + CONTACT + 0.05 });
+    await walk(['w'], 500, () => noOverlaps([first, second, third]));
+
+    expect(second.position.z).toBeLessThan(15 - 1.6 - 1.5);
+    expect(third.position.z).toBeLessThan(15 - 1.6 - 1.5);
+    // Straight along the motion: side by side as they were
+    expect(second.position.x).toBeCloseTo(15 - 0.95, 5);
+    expect(third.position.x).toBeCloseTo(15 + 0.95, 5);
+    expect(second.position.z).toBeCloseTo(third.position.z, 5);
+  });
+
+  it('a creature the pole holds blocks the chain', async () => {
+    column(first, second);
+    second.held = true; // being drawn into the pole
+    const holdZ = second.position.z;
+    const firstZ = first.position.z;
+    await walk(['w'], 500, () => noOverlaps([first, second, third]));
+
+    expect(second.position.z).toBe(holdZ);
+    expect(first.position.z).toBeGreaterThan(firstZ - 0.1); // it could not move
+  });
+
+  it('one drifting toward the chain on a song is pushed along all the same', async () => {
+    column(first, second);
+    const startZ = second.position.z;
+    await walk(['w'], 500, () => {
+      second.velocity.z = second.maxSpeed; // pulled toward the player, every frame
+      noOverlaps([first, second, third]);
+    });
+
+    expect(second.position.z).toBeLessThan(startZ - 1.5);
+    expect(gap(first, second)).toBeLessThan(TOUCH + 0.1); // parked against the one pushing it
   });
 });

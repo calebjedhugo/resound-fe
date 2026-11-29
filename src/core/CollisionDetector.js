@@ -19,8 +19,8 @@ const STATIC_REACH = Math.max(BOX_HALF_SIZE, FOUNTAIN_COLLISION_RADIUS);
 const REJECT_SLACK = 0.5;
 
 // Per entity list, what a collision query walks: the STATIC blockers
-// (walls, gates, fountains — nothing ever moves one; a gate's open state is
-// still read per query) with their centres packed flat for a cheap reject,
+// (walls, gates, fountains, the deployed waystone gate — nothing ever moves
+// one; a gate's open state is still read per query) with their centres packed flat for a cheap reject,
 // and the creatures, which move, as they are. Everything else never blocks.
 const blockersOf = memoizeOnEntityList((entities) => {
   const statics = [];
@@ -29,7 +29,12 @@ const blockersOf = memoizeOnEntityList((entities) => {
   for (const entity of entities) {
     if (entity.type === 'creature') {
       creatures.push(entity);
-    } else if (entity.type === 'wall' || entity.type === 'gate' || entity.type === 'fountain') {
+    } else if (
+      entity.type === 'wall' ||
+      entity.type === 'gate' ||
+      entity.type === 'fountain' ||
+      entity.type === 'waystone-gate'
+    ) {
       statics.push(entity);
       centres.push(entity.position.x, entity.position.z);
     }
@@ -67,21 +72,20 @@ class CollisionDetector {
    * Check if a circular entity (player/creature) collides with any blocking entities
    * @param {Object} position - Position to check {x, y, z}
    * @param {number} radius - Radius of the entity
-   * @param {string} ignoreId - Entity ID to ignore (self)
+   * @param {string} ignoreId - Entity ID to ignore (self). Non-null means
+   *   the mover is a CREATURE (the player reports null): every gate is a
+   *   wall to it (see overlapsBlocker)
    * @param {?Area} area - the mover's area: collision is strictly area-local
    *   (a neighbor's entities can never block a mover here). Defaults to the
    *   player's/active area.
    * @param {?Object} fromPosition - the mover's CURRENT (pre-move) position.
    *   When given, a closed gate whose box the mover already overlaps does
    *   not block them (open from within — see the gate branch below).
-   * @param {?{ignorePlayer?: boolean, openGatesBlock?: boolean,
-   *   ignoreCreatures?: boolean}} rules - pushing (core/CreaturePush): a
-   *   PUSHED creature's `ignorePlayer` leaves the player's body out (the
-   *   pusher moves on after it) and `openGatesBlock` makes an OPEN gate
-   *   solid like a wall (a creature is never pushed into a gate or door);
-   *   the player's `ignoreCreatures` asks where they would go with no
-   *   creature in the way (the path a push follows). Null for every
-   *   ordinary move: open gates let movers through.
+   * @param {?{ignorePlayer?: boolean, ignoreCreatures?: boolean}} rules -
+   *   pushing (core/CreaturePush): a PUSHED creature's `ignorePlayer`
+   *   leaves the player's body out (the pusher moves on after it); the
+   *   player's `ignoreCreatures` asks where they would go with no creature
+   *   in the way (the path a push follows). Null for every ordinary move.
    * @returns {boolean} True if collision detected
    */
   static checkCollision(
@@ -128,14 +132,14 @@ class CollisionDetector {
       if (
         Math.abs(position.x - centres[2 * i]) < reach &&
         Math.abs(position.z - centres[2 * i + 1]) < reach &&
-        this.blocksOnLayer(statics[i], position, radius, ignoreId, area, fromPosition, rules)
+        this.blocksOnLayer(statics[i], position, radius, ignoreId, area, fromPosition)
       ) {
         return true;
       }
     }
     if (rules?.ignoreCreatures) return false;
     for (let i = 0; i < creatures.length; i += 1) {
-      if (this.blocksOnLayer(creatures[i], position, radius, ignoreId, area, fromPosition, rules)) {
+      if (this.blocksOnLayer(creatures[i], position, radius, ignoreId, area, fromPosition)) {
         return true;
       }
     }
@@ -154,10 +158,25 @@ class CollisionDetector {
    * @returns {Array<Creature>}
    */
   static creaturesBlockingPlayer(position, radius, into) {
+    return this.creaturesInTheWay(position, radius, null, null, into);
+  }
+
+  /**
+   * The creatures that block a mover at `position` (same overlap, same
+   * layer as checkCollision), in `area` (default: the active one). A
+   * pushed creature pushes these on (core/CreaturePush chains).
+   * @param {Object} position - the candidate position {x, y, z}
+   * @param {number} radius - the mover's radius
+   * @param {?string} ignoreId - the mover's own id (null: the player)
+   * @param {?Area} area - the mover's area
+   * @param {Array} into - filled (cleared first) and returned
+   * @returns {Array<Creature>}
+   */
+  static creaturesInTheWay(position, radius, ignoreId, area, into) {
     into.length = 0;
-    const { creatures } = blockersOf(gameState.entities);
+    const { creatures } = blockersOf(area ? area.entities : gameState.entities);
     for (let i = 0; i < creatures.length; i += 1) {
-      if (this.blocksOnLayer(creatures[i], position, radius, null, null, null)) {
+      if (this.blocksOnLayer(creatures[i], position, radius, ignoreId, area, null)) {
         into.push(creatures[i]);
       }
     }
@@ -186,12 +205,10 @@ class CollisionDetector {
    * Does `entity` block the mover? Arguments as in checkCollision.
    * @returns {boolean}
    */
-  static blocksOnLayer(entity, position, radius, ignoreId, area, fromPosition, rules = null) {
+  static blocksOnLayer(entity, position, radius, ignoreId, area, fromPosition) {
     // Skip self, and anything the mover's body doesn't overlap
     if (entity.id === ignoreId) return false;
-    if (!this.overlapsBlocker(entity, position, radius, ignoreId, fromPosition, rules)) {
-      return false;
-    }
+    if (!this.overlapsBlocker(entity, position, radius, ignoreId, fromPosition)) return false;
 
     // Skip entities at different elevations. Both tests are pure, so the
     // cheap overlap runs first and layers (a grid + ramp lookup each) are
@@ -209,27 +226,29 @@ class CollisionDetector {
    * checkCollision.
    * @returns {boolean}
    */
-  static overlapsBlocker(entity, position, radius, ignoreId, fromPosition, rules = null) {
+  static overlapsBlocker(entity, position, radius, ignoreId, fromPosition) {
     // Check collision based on entity type
     if (entity.type === 'wall') {
       return this.checkCircleBoxCollision(position, radius, entity.position, BOX_HALF_SIZE);
     }
-    if (entity.type === 'gate') {
-      // Only collide with closed gates — except around the PLAYER while
-      // their body already overlaps the box: a one-way crossing (through
+    if (entity.type === 'gate' || entity.type === 'waystone-gate') {
+      // A CREATURE never moves into a gate (the designer, 2026-11-28: "Let's
+      // not allow creatures to wander into gates on their own either"):
+      // closed or open, plain or door (either face, one-way included), or
+      // the deployed waystone gate — by drift, push or chain alike. One
+      // already in a gate's box may only come out (enteringGate).
+      if (ignoreId !== null) return this.enteringGate(entity, position, radius, fromPosition);
+      // The PLAYER walks into the waystone gate (it teleports them) and
+      // collides only with closed gates — except while their body already
+      // overlaps the box: a one-way crossing (through
       // an alwaysOpen face) legally teleports the player INTO its CLOSED
       // partner face, and a box solid to its own occupant wedges them
       // forever (DESIGN.md: a door is solid from outside, open from
       // within). The exception ends the moment they step fully clear, and
       // never lets anyone IN: approached from outside, the occupant check
       // is false before any overlapping move could be attempted.
-      if (entity.isOpen) {
-        return (
-          !!rules?.openGatesBlock && this.pushesIntoOpenGate(entity, position, radius, fromPosition)
-        );
-      }
+      if (entity.type === 'waystone-gate' || entity.isOpen) return false;
       const occupantEscaping =
-        ignoreId === null &&
         fromPosition !== null &&
         this.checkCircleBoxCollision(fromPosition, radius, entity.position, BOX_HALF_SIZE);
       return (
@@ -258,26 +277,32 @@ class CollisionDetector {
   }
 
   /**
-   * A PUSHED creature and an open gate (rules.openGatesBlock): the gate is
-   * solid, like a wall — a creature is never pushed into a doorway. One
-   * whose body already lies in the box (it drifted in on a song, or the
-   * gate opened around it) may be pushed OUT, never deeper: a candidate
-   * overlapping the box is refused only if its centre is no farther from
-   * the gate's centre than before.
+   * A creature and a gate (any: see overlapsBlocker): the gate is solid,
+   * like a wall. One whose body already lies in the box (placed there, or
+   * a waystone gate deployed on it) may come OUT, never go deeper: a
+   * candidate overlapping the box is refused only if it overlaps it more
+   * than the move's start did (gateDepth). Sliding at the same depth is
+   * allowed. Without a start (a release spot), any overlap is refused.
    * @returns {boolean} true if the gate blocks this candidate
    */
-  static pushesIntoOpenGate(gate, position, radius, fromPosition) {
-    if (!this.checkCircleBoxCollision(position, radius, gate.position, BOX_HALF_SIZE)) {
-      return false;
-    }
-    if (
-      !fromPosition ||
-      !this.checkCircleBoxCollision(fromPosition, radius, gate.position, BOX_HALF_SIZE)
-    ) {
-      return true;
-    }
-    const distSq = (p) => (p.x - gate.position.x) ** 2 + (p.z - gate.position.z) ** 2;
-    return distSq(position) <= distSq(fromPosition);
+  static enteringGate(gate, position, radius, fromPosition) {
+    const depth = this.gateDepth(gate, position, radius);
+    if (depth <= 0) return false;
+    return !fromPosition || depth > this.gateDepth(gate, fromPosition, radius);
+  }
+
+  /**
+   * How far a body of `radius` at `position` reaches into a gate's 3x3 box
+   * (its radius less the centre's signed distance to the box: > 0 is
+   * overlap, larger is deeper — the box's centre is the deepest).
+   * @returns {number}
+   */
+  static gateDepth(gate, position, radius) {
+    const ox = Math.abs(position.x - gate.position.x) - BOX_HALF_SIZE;
+    const oz = Math.abs(position.z - gate.position.z) - BOX_HALF_SIZE;
+    const outside = Math.hypot(Math.max(ox, 0), Math.max(oz, 0));
+    const inside = Math.min(Math.max(ox, oz), 0);
+    return radius - (outside + inside);
   }
 
   /**

@@ -1,0 +1,37 @@
+{
+  "id": "creature-chain",
+  "name": "Creature Test - Chain Pushes",
+  "difficulty": 1,
+  "gridSize": 12,
+  "tempo": 120,
+  "playerStart": { "x": 2, "y": 0, "z": 10 },
+  "entities": [
+    {
+      "type": "creature",
+      "id": "first",
+      "position": { "x": 5, "y": 0, "z": 5 },
+      "data": { "song": [{ "pitch": "C4", "length": "1/4" }], "interval": 16, "audibleRange": 1 }
+    },
+    {
+      "type": "creature",
+      "id": "second",
+      "position": { "x": 2, "y": 0, "z": 7 },
+      "data": { "song": [{ "pitch": "E4", "length": "1/4" }], "interval": 16, "audibleRange": 1 }
+    },
+    {
+      "type": "creature",
+      "id": "third",
+      "position": { "x": 9, "y": 0, "z": 10 },
+      "data": { "song": [{ "pitch": "G4", "length": "1/4" }], "interval": 16, "audibleRange": 1 }
+    },
+    { "type": "wall", "position": { "x": 5, "y": 0, "z": 2 } },
+    { "type": "wall", "position": { "x": 8, "y": 0, "z": 4 } },
+    {
+      "type": "gate",
+      "id": "doorway",
+      "position": { "x": 8, "y": 0, "z": 5 },
+      "song": [{ "pitch": "B4", "length": "1/4" }]
+    },
+    { "type": "wall", "position": { "x": 8, "y": 0, "z": 6 } }
+  ]
+}

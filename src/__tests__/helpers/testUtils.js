@@ -50,6 +50,8 @@ import creatureElevationRamp from '../fixtures/puzzles/creature-elevation-ramp.j
 import creatureElevationBlocked from '../fixtures/puzzles/creature-elevation-blocked.json';
 import creatureWallSlide from '../fixtures/puzzles/creature-wall-slide.json';
 import creaturePush from '../fixtures/puzzles/creature-push.json';
+import creatureChain from '../fixtures/puzzles/creature-chain.json';
+import creatureDoorway from '../fixtures/puzzles/creature-doorway.json';
 import floorTilesBasic from '../fixtures/puzzles/floor-tiles-basic.json';
 import floorTilesSubfloor from '../fixtures/puzzles/floor-tiles-subfloor.json';
 import floorTilesWalltop from '../fixtures/puzzles/floor-tiles-walltop.json';
@@ -154,6 +156,8 @@ const TEST_PUZZLES = {
   'creature-elevation-blocked': creatureElevationBlocked,
   'creature-wall-slide': creatureWallSlide,
   'creature-push': creaturePush,
+  'creature-chain': creatureChain,
+  'creature-doorway': creatureDoorway,
   'floor-tiles-basic': floorTilesBasic,
   'floor-tiles-subfloor': floorTilesSubfloor,
   'floor-tiles-walltop': floorTilesWalltop,

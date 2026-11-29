@@ -1,0 +1,47 @@
+{
+  "id": "creature-doorway",
+  "name": "Creature Test - Creatures Standing In Gates",
+  "difficulty": 1,
+  "gridSize": 12,
+  "tempo": 120,
+  "playerStart": { "x": 10, "y": 0, "z": 10 },
+  "entities": [
+    {
+      "type": "creature",
+      "id": "inside",
+      "position": { "x": 8, "y": 0, "z": 5 },
+      "data": { "song": [{ "pitch": "C4", "length": "1/4" }], "interval": 16, "audibleRange": 1 }
+    },
+    {
+      "type": "creature",
+      "id": "lodger",
+      "position": { "x": 2, "y": 0, "z": 3 },
+      "data": { "song": [{ "pitch": "E4", "length": "1/4" }], "interval": 16, "audibleRange": 1 }
+    },
+    { "type": "wall", "position": { "x": 8, "y": 0, "z": 4 } },
+    {
+      "type": "gate",
+      "id": "doorway",
+      "position": { "x": 8, "y": 0, "z": 5 },
+      "song": [{ "pitch": "B4", "length": "1/4" }]
+    },
+    { "type": "wall", "position": { "x": 8, "y": 0, "z": 6 } },
+    {
+      "type": "gate",
+      "id": "vestibule",
+      "facing": "north",
+      "link": { "puzzleId": "creature-doorway", "gateId": "hall" },
+      "position": { "x": 2, "y": 0, "z": 7 },
+      "song": [{ "pitch": "F4", "length": "1/4" }]
+    },
+    {
+      "type": "gate",
+      "id": "hall",
+      "facing": "south",
+      "alwaysOpen": true,
+      "link": { "puzzleId": "creature-doorway", "gateId": "vestibule" },
+      "position": { "x": 2, "y": 0, "z": 3 },
+      "song": [{ "pitch": "F4", "length": "1/4" }]
+    }
+  ]
+}

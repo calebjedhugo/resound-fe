@@ -24,11 +24,11 @@ import { getFloorY, getEffectiveElevation } from 'core/ElevationMovement';
 import Entity from 'entities/Entity';
 import CreatureLook from 'entities/CreatureLook';
 import { createCreatureVoice } from 'core/creatureVoice';
+import { pushAhead } from 'core/CreaturePush';
 
 // A pushed creature's collision rules on top of its own (Creature.push,
-// CollisionDetector.checkCollision): an OPEN gate is a wall to it, and the
-// player pushing it is not in its way
-const PUSH_RULES = Object.freeze({ ignorePlayer: true, openGatesBlock: true });
+// CollisionDetector.checkCollision): the player pushing it is not in its way
+const PUSH_RULES = Object.freeze({ ignorePlayer: true });
 
 // A note counts as sounding this long (beats) past its notated end, so the
 // frame or two between one note's end and the next onset's callback (the
@@ -96,6 +96,11 @@ class Creature extends Entity {
     // What the last full movement pass left (updateMovement's at-rest
     // shortcut); not valid until there has been one
     this._rest = { valid: false, x: 0, y: 0, z: 0, elevation: 0, grid: null };
+
+    // A push under way (push): its step's candidate, and whether it is
+    // pushing now (a chain never pushes back on its own links)
+    this._pushAt = { x: 0, y: 0, z: 0 };
+    this._pushing = false;
 
     // Track current note being sung (for harmony analysis)
     this.currentNote = null;
@@ -747,35 +752,47 @@ class Creature extends Entity {
   }
 
   /**
-   * The player walks into it (core/CreaturePush): moved by (dx, dz) under
-   * its OWN collision rules (walls, closed gates, cliffs, other creatures,
-   * fountains: _moveTo, sliding included) plus one more — an OPEN gate is
-   * a wall to a pushed creature (it can never be pushed into a doorway or
-   * a door) — and the player's body left out (the pusher moves on after
-   * it). Kinematic: its velocity (a song's drift) is untouched. Substepped
-   * (PUSH_MAX_STEP) so a long push can never carry it through a wall.
-   * A creature the pole holds (being drawn in, or pouring out) is still:
-   * not pushed.
+   * The player walks into it, or a creature pushed into it pushes it on
+   * (core/CreaturePush): moved by (dx, dz) under its OWN collision rules
+   * (walls, gates open or closed, cliffs, fountains, other creatures:
+   * _moveTo, sliding included), with the player's body left out (the
+   * pusher moves on after it). Before each step it pushes on the creatures
+   * in its way (pushAhead: chain pushes), so it goes as far as they give
+   * way. Kinematic: its velocity (a song's drift) is untouched.
+   * Substepped (PUSH_MAX_STEP) so a long push can never carry it through a
+   * wall. A creature the pole holds (being drawn in, or pouring out) is
+   * still, and so is one already pushing further down this chain.
    * @param {number} dx
    * @param {number} dz
    * @returns {boolean} whether it moved at all
    */
   push(dx, dz) {
-    if (this.held || this.silenced) return false;
+    if (this.held || this.silenced || this._pushing) return false;
+    const length = Math.hypot(dx, dz);
+    if (length === 0) return false;
     const elevationGrid = this.area ? this.area.elevationGrid : gameState.elevationGrid;
-    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / PUSH_MAX_STEP));
+    const steps = Math.ceil(length / PUSH_MAX_STEP);
     const stepX = dx / steps;
     const stepZ = dz / steps;
+    const at = this._pushAt;
     let moved = false;
-    for (let i = 0; i < steps; i += 1) {
-      const resolved = this._moveTo(
-        this.position.x + stepX,
-        this.position.z + stepZ,
-        elevationGrid,
-        PUSH_RULES
-      );
-      if (resolved.blockedX && resolved.blockedZ) break;
-      moved = true;
+    this._pushing = true;
+    try {
+      for (let i = 0; i < steps; i += 1) {
+        at.x = this.position.x + stepX;
+        at.z = this.position.z + stepZ;
+        // The floor its collision pass would read the candidate at
+        // (SlideResolver canMoveTo), so the ones ahead are on its layer
+        at.y = elevationGrid
+          ? getFloorY(at.x, at.z, elevationGrid, this.elevation)
+          : this.position.y;
+        pushAhead(this, at, dx / length, dz / length, length / steps);
+        const resolved = this._moveTo(at.x, at.z, elevationGrid, PUSH_RULES);
+        if (resolved.blockedX && resolved.blockedZ) break;
+        moved = true;
+      }
+    } finally {
+      this._pushing = false;
     }
     this._rememberRest(elevationGrid);
     return moved;

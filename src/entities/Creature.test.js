@@ -947,11 +947,13 @@ describe('Creature at rest', () => {
     // blocks it — so a BLOCKED creature at -0 must keep taking full passes,
     // or it would keep the -0 once freed
     ctx.loadPuzzle('elevation-basic');
-    // (a song the C4 creature can never complete: the gate stays shut)
-    const song = [{ pitch: 'G5', length: '1/2' }];
-    const gate = ctx.addGate({ position: { x: 0, y: 0, z: 10 * WORLD_SCALE }, song });
-    const creature = ctx.addCreature({ position: { x: 0, y: 0, z: 10 * WORLD_SCALE } });
-    await ctx.tick(48); // inside the closed gate's box: every pass is blocked
+    // Two bodies in one place (a unison: no pull between them): every pass
+    // of each is blocked by the other. (A creature inside a gate's box is
+    // no longer wedged: it may move out, or across at the same depth.)
+    const at = { x: 0, y: 0, z: 10 * WORLD_SCALE };
+    const blocker = ctx.addCreature({ position: { ...at } });
+    const creature = ctx.addCreature({ position: { ...at } });
+    await ctx.tick(48);
 
     creature.velocity.x = -0;
     await ctx.tick(16);
@@ -961,7 +963,7 @@ describe('Creature at rest', () => {
     await ctx.tick(48);
     expect(Object.is(creature.position.x, -0)).toBe(true);
 
-    gate.open();
+    ctx.getEntityManager().remove(blocker.id);
     await ctx.tick(16);
     expect(Object.is(creature.position.x, 0)).toBe(true);
   });
