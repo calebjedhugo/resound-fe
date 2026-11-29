@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import gameState from 'core/GameState';
 import CameraController from 'core/CameraController';
 import resolveSlide from 'core/SlideResolver';
+import pushCreatures from 'core/CreaturePush';
 import { getFloorY, getEffectiveElevation } from 'core/ElevationMovement';
 import { PLAYER_COLLISION_RADIUS, EYE_HEIGHT, VIEW_FOV, VIEW_NEAR, VIEW_FAR } from 'core/constants';
 import { renderMainView } from 'core/passContext';
@@ -182,17 +183,18 @@ const settleMove = (oldX, oldZ, elevationGrid) => {
   // ALONG it instead of stopping dead. The mover carries its current layer so
   // it stays on its own level in walk-under cells. See core/SlideResolver.
   const priorLevel = gameState.player.elevation;
-  const resolved = resolveSlide(
-    { x: oldX, z: oldZ },
-    { x: camera.position.x, z: camera.position.z },
-    {
-      radius: playerRadius,
-      ignoreId: null,
-      priorLevel,
-      grid: elevationGrid || null,
-      y: camera.position.y,
-    }
-  );
+  const opts = {
+    radius: playerRadius,
+    ignoreId: null,
+    priorLevel,
+    grid: elevationGrid || null,
+    y: camera.position.y,
+  };
+  const old = { x: oldX, z: oldZ };
+  // Creatures in the way are PUSHED first (core/CreaturePush); one that
+  // can't give way then blocks the player as any body does
+  const target = pushCreatures(old, { x: camera.position.x, z: camera.position.z }, opts);
+  const resolved = resolveSlide(old, target, opts);
   camera.position.x = resolved.x;
   camera.position.z = resolved.z;
 

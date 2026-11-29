@@ -18,11 +18,17 @@ import {
   ATTRACTION_FORCE_STRENGTH,
   REPULSION_FORCE_STRENGTH,
   ELEVATION_HEIGHT,
+  PUSH_MAX_STEP,
 } from 'core/constants';
 import { getFloorY, getEffectiveElevation } from 'core/ElevationMovement';
 import Entity from 'entities/Entity';
 import CreatureLook from 'entities/CreatureLook';
 import { createCreatureVoice } from 'core/creatureVoice';
+
+// A pushed creature's collision rules on top of its own (Creature.push,
+// CollisionDetector.checkCollision): an OPEN gate is a wall to it, and the
+// player pushing it is not in its way
+const PUSH_RULES = Object.freeze({ ignorePlayer: true, openGatesBlock: true });
 
 // A note counts as sounding this long (beats) past its notated end, so the
 // frame or two between one note's end and the next onset's callback (the
@@ -668,21 +674,42 @@ class Creature extends Entity {
       this.velocity.z *= scale;
     }
 
-    // Store old position for collision checking
-    const oldX = this.position.x;
-    const oldZ = this.position.z;
-
     // Calculate new position
     const newX = this.position.x + this.velocity.x * deltaTime;
     const newZ = this.position.z + this.velocity.z * deltaTime;
 
-    // Resolve the move with elevation-aware, axis-separated collision response
-    // (wall/cliff sliding): a creature pushed into a surface at an angle slides
-    // ALONG it instead of stopping dead. See core/SlideResolver. Collision is
-    // strictly area-local: this creature moves against ITS OWN area's grid
-    // and entities (a neighbor's walls can never block it).
+    const resolved = this._moveTo(newX, newZ, elevationGrid, null);
+    if (resolved.blockedX) this.velocity.x = 0;
+    if (resolved.blockedZ) this.velocity.z = 0;
+
+    // A spent coast stops: the decay alone never reaches 0, and a creature
+    // still drifting by 1e-300 units can never rest (CREATURE_REST_VELOCITY)
+    if (Math.abs(this.velocity.x) < CREATURE_REST_VELOCITY) this.velocity.x = 0;
+    if (Math.abs(this.velocity.z) < CREATURE_REST_VELOCITY) this.velocity.z = 0;
+
+    this._rememberRest(elevationGrid);
+
+    // Forces are cleared at the start of calculateForces(), not here
+  }
+
+  /**
+   * Move toward (newX, newZ) under the creature's collision rules — the ONE
+   * path its own drift and a push share: elevation-aware, axis-separated
+   * collision response (wall/cliff sliding: a creature driven into a
+   * surface at an angle slides ALONG it instead of stopping dead; see
+   * core/SlideResolver), then re-floored on its own layer (walk-under
+   * cells) with its mesh and sound source following. Collision is strictly
+   * area-local: it moves against ITS OWN area's grid and entities (a
+   * neighbor's walls can never block it).
+   * @param {number} newX
+   * @param {number} newZ
+   * @param {?ElevationGrid} elevationGrid - its area's grid
+   * @param {?Object} rules - a push's extra rules (CollisionDetector), or null
+   * @returns {{x:number,z:number,blockedX:boolean,blockedZ:boolean}}
+   */
+  _moveTo(newX, newZ, elevationGrid, rules) {
     const resolved = resolveSlide(
-      { x: oldX, z: oldZ },
+      { x: this.position.x, z: this.position.z },
       { x: newX, z: newZ },
       {
         radius: this.size,
@@ -691,17 +718,11 @@ class Creature extends Entity {
         grid: elevationGrid || null,
         y: this.position.y,
         area: this.area || null,
+        rules,
       }
     );
     this.position.x = resolved.x;
     this.position.z = resolved.z;
-    if (resolved.blockedX) this.velocity.x = 0;
-    if (resolved.blockedZ) this.velocity.z = 0;
-
-    // A spent coast stops: the decay alone never reaches 0, and a creature
-    // still drifting by 1e-300 units can never rest (CREATURE_REST_VELOCITY)
-    if (Math.abs(this.velocity.x) < CREATURE_REST_VELOCITY) this.velocity.x = 0;
-    if (Math.abs(this.velocity.z) < CREATURE_REST_VELOCITY) this.velocity.z = 0;
 
     // Update Y position and elevation from elevation grid (stay on our own
     // layer in cells walkable at several levels)
@@ -722,10 +743,42 @@ class Creature extends Entity {
 
     // Update instrument source position for audio
     this.instrument.sourcePosition = this.position;
+    return resolved;
+  }
 
+  /**
+   * The player walks into it (core/CreaturePush): moved by (dx, dz) under
+   * its OWN collision rules (walls, closed gates, cliffs, other creatures,
+   * fountains: _moveTo, sliding included) plus one more — an OPEN gate is
+   * a wall to a pushed creature (it can never be pushed into a doorway or
+   * a door) — and the player's body left out (the pusher moves on after
+   * it). Kinematic: its velocity (a song's drift) is untouched. Substepped
+   * (PUSH_MAX_STEP) so a long push can never carry it through a wall.
+   * A creature the pole holds (being drawn in, or pouring out) is still:
+   * not pushed.
+   * @param {number} dx
+   * @param {number} dz
+   * @returns {boolean} whether it moved at all
+   */
+  push(dx, dz) {
+    if (this.held || this.silenced) return false;
+    const elevationGrid = this.area ? this.area.elevationGrid : gameState.elevationGrid;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / PUSH_MAX_STEP));
+    const stepX = dx / steps;
+    const stepZ = dz / steps;
+    let moved = false;
+    for (let i = 0; i < steps; i += 1) {
+      const resolved = this._moveTo(
+        this.position.x + stepX,
+        this.position.z + stepZ,
+        elevationGrid,
+        PUSH_RULES
+      );
+      if (resolved.blockedX && resolved.blockedZ) break;
+      moved = true;
+    }
     this._rememberRest(elevationGrid);
-
-    // Forces are cleared at the start of calculateForces(), not here
+    return moved;
   }
 
   /**

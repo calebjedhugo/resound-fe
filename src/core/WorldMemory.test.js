@@ -97,6 +97,25 @@ describe('An area pruned and built again comes back as it was left', () => {
     expect(after.position.z).toBeCloseTo(pushedTo.z, 1);
   });
 
+  it('a creature the player walked into stands where they pushed it', async () => {
+    await ctx.tick(16);
+    const before = creatureOf();
+    // Just south of it, walking north into it for a second (core/CreaturePush)
+    ctx.setPlayerPosition({ x: before.position.x, z: before.position.z + 1.35 });
+    ctx.holdKey('w');
+    await ctx.advanceMs(1000);
+    ctx.releaseKey('w');
+    const pushedTo = { ...before.position };
+    expect(pushedTo.z).toBeLessThan(6 * WORLD_SCALE - 3);
+
+    await awayAndBack();
+
+    const after = creatureOf();
+    expect(after).not.toBe(before);
+    expect(after.position.x).toBeCloseTo(pushedTo.x, 1);
+    expect(after.position.z).toBeCloseTo(pushedTo.z, 1);
+  });
+
   it('a creature keeps singing on its beat across the prune (the world clock, not the rebuild)', async () => {
     // It sings C4 every 4 beats from beat 0. A creature built afresh at
     // beat 5.5 would start on beat 6: off its old beat by two

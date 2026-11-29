@@ -74,9 +74,24 @@ class CollisionDetector {
    * @param {?Object} fromPosition - the mover's CURRENT (pre-move) position.
    *   When given, a closed gate whose box the mover already overlaps does
    *   not block them (open from within — see the gate branch below).
+   * @param {?{ignorePlayer?: boolean, openGatesBlock?: boolean,
+   *   ignoreCreatures?: boolean}} rules - pushing (core/CreaturePush): a
+   *   PUSHED creature's `ignorePlayer` leaves the player's body out (the
+   *   pusher moves on after it) and `openGatesBlock` makes an OPEN gate
+   *   solid like a wall (a creature is never pushed into a gate or door);
+   *   the player's `ignoreCreatures` asks where they would go with no
+   *   creature in the way (the path a push follows). Null for every
+   *   ordinary move: open gates let movers through.
    * @returns {boolean} True if collision detected
    */
-  static checkCollision(position, radius, ignoreId = null, area = null, fromPosition = null) {
+  static checkCollision(
+    position,
+    radius,
+    ignoreId = null,
+    area = null,
+    fromPosition = null,
+    rules = null
+  ) {
     const entities = area ? area.entities : gameState.entities;
 
     // Creatures collide with the PLAYER's body (symmetric with the player
@@ -87,6 +102,7 @@ class CollisionDetector {
     // only for creature movers (the player reports ignoreId null).
     if (
       ignoreId !== null &&
+      !rules?.ignorePlayer &&
       (!area || area === gameState.activeArea) &&
       this.checkCircleCircleCollision(
         position,
@@ -112,13 +128,14 @@ class CollisionDetector {
       if (
         Math.abs(position.x - centres[2 * i]) < reach &&
         Math.abs(position.z - centres[2 * i + 1]) < reach &&
-        this.blocksOnLayer(statics[i], position, radius, ignoreId, area, fromPosition)
+        this.blocksOnLayer(statics[i], position, radius, ignoreId, area, fromPosition, rules)
       ) {
         return true;
       }
     }
+    if (rules?.ignoreCreatures) return false;
     for (let i = 0; i < creatures.length; i += 1) {
-      if (this.blocksOnLayer(creatures[i], position, radius, ignoreId, area, fromPosition)) {
+      if (this.blocksOnLayer(creatures[i], position, radius, ignoreId, area, fromPosition, rules)) {
         return true;
       }
     }
@@ -127,13 +144,54 @@ class CollisionDetector {
   }
 
   /**
+   * The creatures that block the PLAYER's body at `position` (exactly the
+   * ones checkCollision would stop them on: same overlap, same layer), in
+   * the player's/active area. Core/CreaturePush pushes these.
+   * @param {Object} position - the player's candidate position {x, y, z}
+   *   (y as checkCollision is given it)
+   * @param {number} radius - the player's collision radius
+   * @param {Array} into - filled (cleared first) and returned
+   * @returns {Array<Creature>}
+   */
+  static creaturesBlockingPlayer(position, radius, into) {
+    into.length = 0;
+    const { creatures } = blockersOf(gameState.entities);
+    for (let i = 0; i < creatures.length; i += 1) {
+      if (this.blocksOnLayer(creatures[i], position, radius, null, null, null)) {
+        into.push(creatures[i]);
+      }
+    }
+    return into;
+  }
+
+  /**
+   * Is any creature of the player's/active area, on any layer, within
+   * `reach` of `position` plus its own body (horizontally)? A cheap
+   * reject for core/CreaturePush before it does any collision work.
+   * @returns {boolean}
+   */
+  static anyCreatureNear(position, reach) {
+    const { creatures } = blockersOf(gameState.entities);
+    for (let i = 0; i < creatures.length; i += 1) {
+      if (
+        this.checkCircleCircleCollision(position, reach, creatures[i].position, creatures[i].size)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Does `entity` block the mover? Arguments as in checkCollision.
    * @returns {boolean}
    */
-  static blocksOnLayer(entity, position, radius, ignoreId, area, fromPosition) {
+  static blocksOnLayer(entity, position, radius, ignoreId, area, fromPosition, rules = null) {
     // Skip self, and anything the mover's body doesn't overlap
     if (entity.id === ignoreId) return false;
-    if (!this.overlapsBlocker(entity, position, radius, ignoreId, fromPosition)) return false;
+    if (!this.overlapsBlocker(entity, position, radius, ignoreId, fromPosition, rules)) {
+      return false;
+    }
 
     // Skip entities at different elevations. Both tests are pure, so the
     // cheap overlap runs first and layers (a grid + ramp lookup each) are
@@ -151,7 +209,7 @@ class CollisionDetector {
    * checkCollision.
    * @returns {boolean}
    */
-  static overlapsBlocker(entity, position, radius, ignoreId, fromPosition) {
+  static overlapsBlocker(entity, position, radius, ignoreId, fromPosition, rules = null) {
     // Check collision based on entity type
     if (entity.type === 'wall') {
       return this.checkCircleBoxCollision(position, radius, entity.position, BOX_HALF_SIZE);
@@ -165,7 +223,11 @@ class CollisionDetector {
       // within). The exception ends the moment they step fully clear, and
       // never lets anyone IN: approached from outside, the occupant check
       // is false before any overlapping move could be attempted.
-      if (entity.isOpen) return false;
+      if (entity.isOpen) {
+        return (
+          !!rules?.openGatesBlock && this.pushesIntoOpenGate(entity, position, radius, fromPosition)
+        );
+      }
       const occupantEscaping =
         ignoreId === null &&
         fromPosition !== null &&
@@ -193,6 +255,29 @@ class CollisionDetector {
       );
     }
     return false;
+  }
+
+  /**
+   * A PUSHED creature and an open gate (rules.openGatesBlock): the gate is
+   * solid, like a wall — a creature is never pushed into a doorway. One
+   * whose body already lies in the box (it drifted in on a song, or the
+   * gate opened around it) may be pushed OUT, never deeper: a candidate
+   * overlapping the box is refused only if its centre is no farther from
+   * the gate's centre than before.
+   * @returns {boolean} true if the gate blocks this candidate
+   */
+  static pushesIntoOpenGate(gate, position, radius, fromPosition) {
+    if (!this.checkCircleBoxCollision(position, radius, gate.position, BOX_HALF_SIZE)) {
+      return false;
+    }
+    if (
+      !fromPosition ||
+      !this.checkCircleBoxCollision(fromPosition, radius, gate.position, BOX_HALF_SIZE)
+    ) {
+      return true;
+    }
+    const distSq = (p) => (p.x - gate.position.x) ** 2 + (p.z - gate.position.z) ** 2;
+    return distSq(position) <= distSq(fromPosition);
   }
 
   /**

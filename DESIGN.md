@@ -426,6 +426,31 @@ automated playtesters can observe them.)
   Solo starts keep the beat grid with the late grace expressed in BEATS
   (`PLAYBACK_LATE_GRACE_BEATS`, kept under the matcher tolerance so a
   grace-path onset still matches). See `PlaybackManager`, `core/Tape.js`.
+- **Pushing creatures** (asked 2026-11-28 — the designer: "The player should
+  be able to push the creatures, but the creatures cannot be pushed into an
+  open gate."; `core/CreaturePush`, `Creature.push`). Walking into a creature
+  carries it along the player's motion at the walking pace, just enough to
+  stay in touch (one met at a glance is nudged only as far as the glance
+  needs; one beside or behind the body is not pushed). The pushed creature
+  obeys its own collision rules — walls, closed gates, cliffs, fountains,
+  other creatures (no chain pushes), sliding along a surface it meets at a
+  slant — plus one: **an OPEN gate (plain or door) is a wall to it**; one
+  already standing in a doorway can be pushed out, never deeper. When it
+  can't move, the player is blocked (or slides along it) as before. Walking
+  at a slant along a wall pushes along the wall, the player's own slide.
+  Decisions made in building it (open for the designer):
+  - Only the PUSH treats open gates as walls: a creature's own drift (a
+    song's pull/push) still carries it into an open gate as before.
+  - A push is positional, not a shove: it leaves the creature's velocity
+    alone, so a song moving it at the same time keeps moving it (a pull
+    toward the player still parks it against the body).
+  - A creature the pole holds (being drawn in, or pouring out) is not
+    pushed. Pushing into or out of a gate's hearing range is gameplay.
+  - Pushed positions are kept across pruning like any other move
+    (`saveState` reads the position).
+  - Never through a wall: the sweep and the push go in steps of at most
+    `PUSH_MAX_STEP` (0.25), so even a huge frame can't tunnel a creature,
+    nor carry the player past a creature that stayed put.
 - **Harmony forces act on a SINGING listener, gated by ITS OWN range**
   (documented 2026-07-10 — earlier docs had this backwards): a creature is
   pushed/pulled only WHILE it sings and another note sounds within the

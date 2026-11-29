@@ -1,0 +1,29 @@
+{
+  "id": "creature-push",
+  "name": "Creature Test - Pushing",
+  "difficulty": 1,
+  "gridSize": 12,
+  "tempo": 120,
+  "playerStart": { "x": 2, "y": 0, "z": 9 },
+  "entities": [
+    {
+      "type": "creature",
+      "id": "pushed",
+      "position": { "x": 5, "y": 0, "z": 5 },
+      "data": {
+        "song": [{ "pitch": "C4", "length": "1/4" }],
+        "interval": 16,
+        "audibleRange": 30
+      }
+    },
+    { "type": "wall", "position": { "x": 5, "y": 0, "z": 2 } },
+    { "type": "wall", "position": { "x": 8, "y": 0, "z": 4 } },
+    {
+      "type": "gate",
+      "id": "doorway",
+      "position": { "x": 8, "y": 0, "z": 5 },
+      "song": [{ "pitch": "E4", "length": "1/4" }]
+    },
+    { "type": "wall", "position": { "x": 8, "y": 0, "z": 6 } }
+  ]
+}

@@ -42,6 +42,17 @@ export const PLAYER_SIZE = 0.5;
 // may not close while the player's body still overlaps its box)
 export const PLAYER_COLLISION_RADIUS = 0.4;
 
+// Pushing creatures (core/CreaturePush, Creature.push): a push is taken in
+// steps of at most this (world units), the player's sweep for creatures to
+// push likewise. Far under the 3-unit wall/gate box and any creature +
+// player body (0.4 + 0.9), so no push ever carries a creature through a
+// wall, nor a long player step skips a creature it should push
+export const PUSH_MAX_STEP = 0.25;
+
+// How far past contact a push leaves the creature (world units), so the
+// player's own collision pass after it never reads float rounding as overlap
+export const PUSH_CLEARANCE = 1e-6;
+
 // How deep INTO an open doorway cell the player must step before the
 // crossing commits (world units, inset from the cell edge). Hysteresis:
 // jitter on the cell boundary must never flicker the world back and forth —

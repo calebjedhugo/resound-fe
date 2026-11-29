@@ -13,6 +13,7 @@ import PortalManager from 'core/PortalManager';
 import PuzzleLoader from 'core/PuzzleLoader';
 import { getFloorY, getEffectiveElevation } from 'core/ElevationMovement';
 import resolveSlide from 'core/SlideResolver';
+import pushCreatures from 'core/CreaturePush';
 import { PLAYER_COLLISION_RADIUS, PLAYER_SIZE } from 'core/constants';
 import Creature from 'entities/Creature';
 import Entity from 'entities/Entity';
@@ -48,6 +49,7 @@ import elevationRamp from '../fixtures/puzzles/elevation-ramp.json';
 import creatureElevationRamp from '../fixtures/puzzles/creature-elevation-ramp.json';
 import creatureElevationBlocked from '../fixtures/puzzles/creature-elevation-blocked.json';
 import creatureWallSlide from '../fixtures/puzzles/creature-wall-slide.json';
+import creaturePush from '../fixtures/puzzles/creature-push.json';
 import floorTilesBasic from '../fixtures/puzzles/floor-tiles-basic.json';
 import floorTilesSubfloor from '../fixtures/puzzles/floor-tiles-subfloor.json';
 import floorTilesWalltop from '../fixtures/puzzles/floor-tiles-walltop.json';
@@ -151,6 +153,7 @@ const TEST_PUZZLES = {
   'creature-elevation-ramp': creatureElevationRamp,
   'creature-elevation-blocked': creatureElevationBlocked,
   'creature-wall-slide': creatureWallSlide,
+  'creature-push': creaturePush,
   'floor-tiles-basic': floorTilesBasic,
   'floor-tiles-subfloor': floorTilesSubfloor,
   'floor-tiles-walltop': floorTilesWalltop,
@@ -457,17 +460,21 @@ function createTestContext(options = {}) {
         return;
       }
       const priorLevel = gameState.player.elevation;
-      const resolved = resolveSlide(
-        { x: oldX, z: oldZ },
+      const opts = {
+        radius: PLAYER_COLLISION_RADIUS,
+        ignoreId: null,
+        priorLevel,
+        grid: elevationGrid || null,
+        y: gameState.player.position.y,
+      };
+      const old = { x: oldX, z: oldZ };
+      // Creatures in the way are pushed first, as in motion.js
+      const target = pushCreatures(
+        old,
         { x: gameState.player.position.x, z: gameState.player.position.z },
-        {
-          radius: PLAYER_COLLISION_RADIUS,
-          ignoreId: null,
-          priorLevel,
-          grid: elevationGrid || null,
-          y: gameState.player.position.y,
-        }
+        opts
       );
+      const resolved = resolveSlide(old, target, opts);
       gameState.player.position.x = resolved.x;
       gameState.player.position.z = resolved.z;
 

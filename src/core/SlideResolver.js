@@ -14,7 +14,19 @@ import { getFloorY, getEffectiveElevation, canTraverse } from 'core/ElevationMov
  *
  * @returns {boolean}
  */
-function canMoveTo(fromX, fromZ, toX, toZ, radius, ignoreId, priorLevel, grid, y, area = null) {
+function canMoveTo(
+  fromX,
+  fromZ,
+  toX,
+  toZ,
+  radius,
+  ignoreId,
+  priorLevel,
+  grid,
+  y,
+  area = null,
+  rules = null
+) {
   // Y used for the wall gate. CollisionDetector filters entities by elevation
   // layer (derived from this Y), so it must reflect the layer the mover is
   // ENTERING — the CANDIDATE cell's floor — not the stale departure Y. (With no
@@ -42,7 +54,8 @@ function canMoveTo(fromX, fromZ, toX, toZ, radius, ignoreId, priorLevel, grid, y
       x: fromX,
       y: candidateY,
       z: fromZ,
-    }
+    },
+    rules
   );
 }
 
@@ -64,7 +77,9 @@ function canMoveTo(fromX, fromZ, toX, toZ, radius, ignoreId, priorLevel, grid, y
  * Discrete point tests (no sweeping) are safe here: the largest per-frame axis
  * step is ~0.35 world units (dev-only tap impulse) or ~0.13 (creature at max
  * speed / running player), both far smaller than the 3-unit wall/cell size, so
- * tunnelling cannot occur. Do not "upgrade" this to continuous collision
+ * tunnelling cannot occur. A PUSH can be longer (a big player step), so it
+ * goes through here in steps of at most PUSH_MAX_STEP (Creature.push,
+ * core/CreaturePush). Do not "upgrade" this to continuous collision
  * without a reason.
  *
  * @param {{x:number,z:number}} old   current position
@@ -77,11 +92,14 @@ function canMoveTo(fromX, fromZ, toX, toZ, radius, ignoreId, priorLevel, grid, y
  * @param {number}  opts.y           mover world Y (for elevation-based collision filtering)
  * @param {?Object} [opts.area]      the mover's area — collision stays area-local
  *                                   (defaults to the player's/active area)
+ * @param {?Object} [opts.rules]     a PUSHED creature's extra rules
+ *                                   (CollisionDetector.checkCollision), or null
  * @returns {{x:number,z:number,blockedX:boolean,blockedZ:boolean}}
  */
 function resolveSlide(old, next, opts) {
-  const { radius, ignoreId = null, priorLevel, grid = null, y, area = null } = opts;
-  const can = (x, z) => canMoveTo(old.x, old.z, x, z, radius, ignoreId, priorLevel, grid, y, area);
+  const { radius, ignoreId = null, priorLevel, grid = null, y, area = null, rules = null } = opts;
+  const can = (x, z) =>
+    canMoveTo(old.x, old.z, x, z, radius, ignoreId, priorLevel, grid, y, area, rules);
 
   // 1. Full diagonal move.
   if (can(next.x, next.z)) {
