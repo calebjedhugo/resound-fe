@@ -14,7 +14,8 @@ import { onSlotFlash } from 'ui/slotFlash';
  *    dim red ring, no dot — "not here".
  *  - Space pressed there anyway: the ring flares red and swells, once (the
  *    slot's grey flash says the same in the strip).
- * Hidden while the slot is empty and while the pole is at work.
+ * Hidden while the slot is empty and while the pole is at work (not while
+ * it bounces off a gate: that is a refusal too).
  *
  * The ring lies 2.5 ahead on the floor — at the bottom edge of the view at
  * the default pitch — so a RETICLE at the screen's centre says the same
@@ -146,7 +147,10 @@ class ReleaseMarker {
     this._phase += dt;
     this._refusedFor = Math.max(0, this._refusedFor - dt);
     const held = gameState.player.inventory[gameState.player.activeSlot];
-    if (gameState.mode !== 'PLAYING' || !held || !gameState.activeArea || AbsorbManager.busy) {
+    // Hidden while the pole carries a creature; a bounce off a gate keeps it
+    // (its refusal flare is the marker's own answer)
+    const carrying = AbsorbManager.busy && AbsorbManager.kind !== 'bounce';
+    if (gameState.mode !== 'PLAYING' || !held || !gameState.activeArea || carrying) {
       this.group.visible = false;
       this._refusedFor = 0;
       this._showReticle('hidden');

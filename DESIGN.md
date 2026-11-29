@@ -25,8 +25,8 @@ automated playtesters can observe them.)
   reused:
   - **R / Square absorbs** a creature the pole reaches — the old recording
     rule (active area, real distance ≤ `audibleRange × 0.5`, never through a
-    door) AND, since the rulings below, only one IN FRONT of the player and
-    IN SIGHT; of those, the best centred, then the nearest — into the CURSOR
+    door — since 2026-11-28 never through ANY gate) AND, since the rulings
+    below, only one IN FRONT of the player and IN SIGHT; of those, the best centred, then the nearest — into the CURSOR
     slot. If the cursor slot already holds
     a creature, it goes into a NEW slot at the end of the strip and the
     cursor follows ("If there is already a creature in the slot, simply make
@@ -37,8 +37,8 @@ automated playtesters can observe them.)
     along the effective camera heading, on walkable floor of the player's
     own storey where its body fits — never in or over a wall, gate,
     fountain, waystone, ramp, cliff edge or off the grid, nor into another
-    body, nor anywhere the player can't SEE it land (past a wall's corner,
-    a closed gate or a door: the same sightline as absorbing). Bad spot or
+    body, nor anywhere the player can't SEE it land (past a wall's corner),
+    nor past ANY gate (the same pole line as absorbing). Bad spot or
     empty slot: grey flash. The slot is empty after.
   - **The release marker** (asked 2026-11-25: "let the player know when
     deployment is possible and feedback for a failed deployment";
@@ -114,6 +114,42 @@ automated playtesters can observe them.)
     walls meeting corner to corner. A release must land where that same
     sightline reaches (the release spot's old two-sample path check missed
     a corner squeeze; the sightline catches it).
+  - **The pole never goes through a gate, nor is used from inside one**
+    (ruled 2026-11-28 — the designer: "The capture rod should not be able
+    to go through a gate or be used while the player is in a gate. We also
+    need negative feedback as a signifier that the action isn't possible.
+    I was thinking the rod bounces off the open gate and there are sparks.
+    In the gate, just sparks without the rod becoming visible is fine.").
+    The pole's line (`core/poleReach` `poleReaches`) is the sightline above
+    with EVERY gate in it a stop — open or closed, plain or door (an open
+    plain gate still lets the EYE through; only the pole stops at it). So a
+    creature behind any gate is out of reach (×N, the R hint and R agree),
+    and a release never lands past or in one. Standing in a gate's cell
+    (`gateAround`: the player's position in it, at its storey — after a
+    door crossing, the partner's cell) nothing is in reach and no spot is
+    good. The refusals are SHOWN:
+    - **A gate in the way: the rod bounces off it.** R with nothing in
+      reach, when a creature would be in reach but for a gate (the best
+      placed, as R ranks them) — or with no such creature, a gate straight
+      ahead within `BOUNCE_REACH` (5; a door shows creatures of ANOTHER
+      area) — and Space when a gate stands between the eye and the release
+      spot: the rod jabs out to the gate's face (`BOUNCE_TIMES.extend`
+      0.16 s, accelerating), sparks fly off the face back toward the
+      player, and it snaps back (`rebound` 0.3 s) with its tip flaring gold.
+      It is a pole action (R/Space during it are ignored).
+    - **In a gate: sparks from the hand, no rod.** R or Space: a small
+      burst just inside the lower right of the view, where the pole leaves
+      the hand; the rod never shows.
+    Both also flash the slot grey like every refusal (Space's flares the
+    release marker red too: `releaseRefused`); the flash's detail says why
+    (`poleRefused: 'gate' | 'in-gate'`). Nothing in reach and no gate in
+    the way stays the plain grey flash. A walled-off creature is not a
+    gate: no bounce (walls weren't asked for). The sparks
+    (`entities/PoleSparks`): 18 soft round sparks in one point-cloud draw,
+    hot gold (linear 1.0, 0.62, 0.22) cooling from white, flung out with
+    drag and falling — off a gate 0.42 s, speed 3.2, gravity 7, 0.05 wide;
+    from the hand 0.32 s, smaller and slower. All tunable at the top of
+    PoleSparks.js.
   - **The world forgets nothing** (ruled 2026-11-23, superseding "their
     state resets on the next visit"): an area pruned beyond link-depth 1
     comes back, when it is rebuilt from its JSON, as it was left. At the
@@ -1395,6 +1431,14 @@ rulings, in the designer's words where it matters:
   simulated area at most). RESOLVED 2026-11-23: the designer accepted all
   three as built — (a) centre sightline stays, (b) singing while still
   pouring out is fine, (c) the waystone gate keeping its area live is fine.
+- **New with the 2026-11-28 gate ruling (the pole bounces off gates), for
+  the designer** — decided while building: (a) CLOSED gates bounce the rod
+  too, not only open ones (a closed gate always blocked the pole; now the
+  refusal shows); (b) Space bounces as well (the rod is the release's too);
+  (c) R bounces off a gate straight ahead within 5 even with nothing behind
+  it, so pointing at a door to grab what shows through it bounces; (d) the
+  deployed waystone gate is not a "gate" here (walking into it teleports at
+  once); (e) walls refuse with the grey flash only, no bounce.
 - **Cleanser placement beyond area II (2026-07-12).** RESOLVED 2026-11-23:
   nothing clears the strip any more (the cleanser is the waystone), so
   there is nothing to place for tape hygiene.

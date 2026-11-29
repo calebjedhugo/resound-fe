@@ -32,7 +32,7 @@
  */
 import * as THREE from 'three';
 import CreatureLook from 'entities/CreatureLook';
-import { standInMaterials as poleStandIns } from 'entities/PoleLook';
+import { standInMaterials as poleStandIns, sparkStandIn } from 'entities/PoleLook';
 import { createSky, standInMaterials } from 'entities/EnvironmentLook';
 import { createSeamMaterial, standInMaterials as entityStandIns } from 'entities/EntityLook';
 import { NO_CLIP_PLANES, createSceneTarget, showStoredTexels } from 'core/passContext';
@@ -104,6 +104,9 @@ function setup(mainScene) {
   // in the main view's context), in the very materials it draws with
   const pole = poleStandIns();
   for (const name of ['rod', 'tip', 'glow']) standIns.add(new THREE.Mesh(box, pole[name]));
+  // ...and the sparks a refused pole throws (a point cloud: first thrown
+  // mid-game, at a gate)
+  standIns.add(sparkStandIn());
   // The environment (entities/EnvironmentLook): the sky, a floor, and the
   // walls, instanced as every area draws them
   const environment = standInMaterials();

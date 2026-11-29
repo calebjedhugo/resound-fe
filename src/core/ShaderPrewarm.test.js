@@ -401,6 +401,17 @@ describe('Every look gameplay can show is compiled behind the start gate', () =>
     expect(coldPrograms(pole.scene)).toEqual([]);
   });
 
+  it('the sparks a refused pole throws (off a gate, and from the hand)', () => {
+    const pole = new PoleLook(litScene().children.filter((child) => child.isLight));
+    pole.sparkAt({ x: 0, y: 1.8, z: -3 }, 0, 1);
+    const sparks = objectsIn(pole.scene).filter((object) => object.isPoints);
+
+    expect(sparks).toHaveLength(1);
+    expect(coldPrograms(pole.scene)).toEqual([]);
+    pole.sparkAtHand();
+    expect(coldPrograms(pole.scene)).toEqual([]);
+  });
+
   it("a creature being drawn into the pole's tip", () => {
     const look = new CreatureLook(1);
     look.setSuck(0.5, { x: 0, y: 0, z: -1.1 });

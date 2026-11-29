@@ -496,6 +496,15 @@ class Mesh {
   }
 }
 
+// A point cloud (three draws each vertex as a screen-facing square)
+class Points extends Mesh {
+  constructor(geometry, material) {
+    super(geometry, material);
+    this.isPoints = true;
+    this.frustumCulled = true;
+  }
+}
+
 // A camera-facing quad (three draws every sprite with one shared quad)
 class Sprite {
   constructor(material = new SpriteMaterial()) {
@@ -737,6 +746,7 @@ module.exports = {
   Scene,
   Mesh,
   InstancedMesh,
+  Points,
   PerspectiveCamera,
   OrthographicCamera,
   WebGLRenderer,

@@ -12,6 +12,7 @@ import AbsorbManager, { POLE_TIMES } from 'core/AbsorbManager';
 import PortalManager from 'core/PortalManager';
 import PuzzleLoader from 'core/PuzzleLoader';
 import { TAPE_SLOT_CAP, WORLD_SCALE } from 'core/constants';
+import { HAND_SPARK_AT } from 'entities/PoleSparks';
 import { onSlotFlash } from 'ui/slotFlash';
 import { TEST_PUZZLES } from '../__tests__/helpers/testUtils';
 
@@ -254,12 +255,17 @@ describe('The pole takes only a creature in front of the player, in sight', () =
     expect((await pressR()).taken).not.toBeNull();
   });
 
-  it('a closed gate between them blocks it; open, the way is clear', async () => {
+  it('a gate between them blocks it, closed or open — the reach mark, the hint and R alike', async () => {
     enterRoom({ entities: [C4_GATE, creatureAt(5, 0, 3)] });
-    expect((await pressR()).taken).toBeNull();
+    const closed = await pressR();
+    expect(closed.promised).toEqual({ count: 0, target: null });
+    expect(closed.taken).toBeNull();
 
-    ctx.getGates()[0].open();
-    expect((await pressR()).taken).not.toBeNull();
+    ctx.getGates()[0].open(); // an empty doorway: seen through, never reached through
+    const open = await pressR();
+    expect(open.promised).toEqual({ count: 0, target: null });
+    expect(open.taken).toBeNull();
+    expect(ctx.getCreatures()).toHaveLength(1);
   });
 
   it("a raised floor blocks it: a creature on top can't be reached from beneath", async () => {
@@ -296,6 +302,257 @@ describe('The pole takes only a creature in front of the player, in sight', () =
     // Both answers came up
     expect(outcomes).toContain(true);
     expect(outcomes).toContain(false);
+  });
+});
+
+describe('The pole never goes through a gate, nor is used from inside one', () => {
+  // The pole's look (main.js builds it; most tests run without one)
+  beforeAll(() => AbsorbManager.initialize());
+  afterAll(() => {
+    AbsorbManager.pole = null;
+  });
+
+  /** A 10x10 room, the player at its middle (15, 15) facing north. */
+  const enterRoom = (entities) => {
+    PortalManager.enterWorld(
+      PuzzleLoader.validate({
+        id: 'gate-room',
+        name: 'Gate room',
+        difficulty: 1,
+        gridSize: 10,
+        tempo: 120,
+        playerStart: { x: 5, y: 0, z: 5 },
+        entities,
+      })
+    );
+    face(0);
+  };
+  const creatureAt = (x, z) => ({
+    type: 'creature',
+    position: { x, y: 0, z },
+    data: { song: [C4], interval: 4, audibleRange: 15 }, // reach 7.5
+  });
+  const gateAt = (x, z) => ({ type: 'gate', position: { x, y: 0, z }, song: [C4] });
+
+  // Every refusal's detail (the grey flash says why)
+  let details;
+  let stop;
+  beforeEach(() => {
+    details = [];
+    stop = onSlotFlash((kind, detail) => details.push(detail));
+  });
+  afterEach(() => stop());
+
+  /** Run the pole to its end, noting each frame whether the rod showed. */
+  const watchPole = async () => {
+    const frames = [];
+    for (let i = 0; i < 60; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await ctx.tick(16);
+      frames.push({
+        kind: AbsorbManager.kind,
+        rod: AbsorbManager.pole.visible,
+        reach: AbsorbManager.reachingFor && { ...AbsorbManager.reachingFor },
+        sparks: AbsorbManager.pole.sparks.kind,
+      });
+    }
+    return frames;
+  };
+
+  it('R at a creature behind an open gate: the rod bounces off the gate, sparks fly there, nothing is taken', async () => {
+    // The gate's cell spans z 10.5..13.5; its face toward the player is z 13.5
+    enterRoom([gateAt(5, 4), creatureAt(5, 3)]);
+    ctx.getGates()[0].open();
+    await ctx.tick(16);
+    const sparksBefore = AbsorbManager.pole.sparks.bursts;
+
+    ctx.pressKey('r');
+    const frames = await watchPole();
+
+    expect(ctx.getInventorySlot(0)).toBeNull();
+    expect(ctx.getCreatures()).toHaveLength(1);
+    expect(details).toEqual([{ poleRefused: 'gate' }]);
+    // The rod went out to the gate's face and no further, and came back
+    const out = frames.filter((f) => f.kind === 'bounce');
+    expect(out.length).toBeGreaterThan(0);
+    expect(out.some((f) => f.rod)).toBe(true);
+    for (const { reach } of out) {
+      expect(reach.z).toBeGreaterThan(13.5);
+      expect(reach.z).toBeLessThan(13.6);
+      expect(reach.x).toBeCloseTo(15);
+    }
+    expect(frames[frames.length - 1]).toEqual(
+      expect.objectContaining({ kind: null, rod: false, sparks: null })
+    );
+    // Sparks flew off the face, once
+    expect(AbsorbManager.pole.sparks.bursts).toBe(sparksBefore + 1);
+    expect(frames.some((f) => f.sparks === 'gate')).toBe(true);
+    expect(AbsorbManager.pole.sparks.origin.z).toBeCloseTo(out[0].reach.z);
+  });
+
+  it('a closed gate in the way bounces it the same', async () => {
+    enterRoom([gateAt(5, 4), creatureAt(5, 3)]);
+    await ctx.tick(16);
+
+    ctx.pressKey('r');
+    const frames = await watchPole();
+
+    expect(ctx.getInventorySlot(0)).toBeNull();
+    expect(details).toEqual([{ poleRefused: 'gate' }]);
+    expect(frames.some((f) => f.kind === 'bounce' && f.rod)).toBe(true);
+    expect(frames.some((f) => f.sparks === 'gate')).toBe(true);
+  });
+
+  it('nothing in reach and no gate in the way: only the grey flash, no rod, no sparks', async () => {
+    enterRoom([creatureAt(5, 0)]); // 15 away: out of reach
+    await ctx.tick(16);
+    const sparksBefore = AbsorbManager.pole.sparks.bursts;
+
+    ctx.pressKey('r');
+    const frames = await watchPole();
+
+    expect(details).toEqual([null]);
+    expect(frames.every((f) => !f.rod && f.kind === null)).toBe(true);
+    expect(AbsorbManager.pole.sparks.bursts).toBe(sparksBefore);
+  });
+
+  it('Space into an open gate: the rod bounces off it, and the release marker flares', async () => {
+    enterRoom([gateAt(5, 4)]); // the spot 2.5 ahead lies in the gate's cell
+    ctx.getGates()[0].open();
+    ctx.setInventorySlot(0, SPEC);
+    await ctx.tick(16);
+
+    ctx.pressKey('space');
+    const frames = await watchPole();
+
+    expect(ctx.getCreatures()).toHaveLength(0);
+    expect(ctx.getInventorySlot(0)).toEqual(expect.objectContaining({ song: [C4] }));
+    expect(details).toEqual([{ releaseRefused: true, poleRefused: 'gate' }]);
+    expect(frames.some((f) => f.kind === 'bounce' && f.rod)).toBe(true);
+    expect(frames.some((f) => f.sparks === 'gate')).toBe(true);
+  });
+
+  describe('standing in a gate', () => {
+    // The player's cell (5, 5) is an open gate; a creature 6 ahead, in reach
+    const standInGate = async () => {
+      enterRoom([gateAt(5, 5), creatureAt(5, 3)]);
+      ctx.getGates()[0].open();
+      await ctx.tick(16);
+    };
+
+    it('R does nothing but throw sparks from the hand: no rod, nothing taken, nothing in reach', async () => {
+      await standInGate();
+      expect(ctx.getCreaturesInRange()).toHaveLength(0);
+      expect(AbsorbManager.target()).toBeNull();
+
+      ctx.pressKey('r');
+      const frames = await watchPole();
+
+      expect(ctx.getInventorySlot(0)).toBeNull();
+      expect(ctx.getCreatures()).toHaveLength(1);
+      expect(details).toEqual([{ poleRefused: 'in-gate' }]);
+      expect(frames.every((f) => !f.rod && f.kind === null)).toBe(true);
+      expect(frames[0].sparks).toBe('hand');
+      expect(AbsorbManager.pole.sparks.origin).toEqual(HAND_SPARK_AT);
+    });
+
+    it('Space does the same, the creature kept in its slot', async () => {
+      await standInGate();
+      ctx.setInventorySlot(0, SPEC);
+
+      ctx.pressKey('space');
+      const frames = await watchPole();
+
+      expect(ctx.getCreatures()).toHaveLength(1); // only the room's own
+      expect(ctx.getInventorySlot(0)).toEqual(expect.objectContaining({ song: [C4] }));
+      expect(details).toEqual([{ releaseRefused: true, poleRefused: 'in-gate' }]);
+      expect(frames.every((f) => !f.rod && f.kind === null)).toBe(true);
+      expect(frames[0].sparks).toBe('hand');
+    });
+
+    it('stepped out of it, R takes the creature again', async () => {
+      await standInGate();
+      ctx.setPlayerPosition({ x: 15, z: 18 }); // a cell south, out of the gate
+      ctx.addCreature({ position: { x: 15, y: 0, z: 21 } }); // 3 further south
+      face(Math.PI); // facing it, the gate behind
+      await ctx.tick(16);
+
+      ctx.pressKey('r');
+      await ctx.finishPole();
+
+      expect(details).toEqual([]);
+      expect(ctx.getInventorySlot(0)).not.toBeNull();
+    });
+  });
+
+  describe('a door (a linked gate)', () => {
+    const portalB = {
+      id: 'portal-b',
+      name: 'Portal B',
+      difficulty: 1,
+      gridSize: 10,
+      tempo: 120,
+      playerStart: { x: 1, y: 0, z: 1 },
+      entities: [
+        {
+          type: 'gate',
+          id: 'south-door',
+          facing: 'south',
+          link: { puzzleId: 'portal-a', gateId: 'north-door' },
+          position: { x: 5, y: 0, z: 7 },
+          song: [C4],
+        },
+      ],
+    };
+    beforeEach(() => {
+      global.fetch = jest.fn((url) =>
+        Promise.resolve(
+          url === '/puzzles/portal-b.json'
+            ? { ok: true, json: () => Promise.resolve(JSON.parse(JSON.stringify(portalB))) }
+            : { ok: false, statusText: 'Not Found' }
+        )
+      );
+      ctx.loadPuzzle('portal-a'); // its door at cell (5, 2): z 4.5..7.5
+      face(0);
+    });
+    afterEach(() => {
+      PortalManager.reset();
+      delete global.fetch;
+    });
+
+    it('open, R aimed at it bounces off its face (what shows through is another place)', async () => {
+      ctx.getGates()[0].open();
+      ctx.setPlayerPosition({ x: 15, z: 10.5 }); // 3 short of its face
+      await ctx.tick(16);
+
+      ctx.pressKey('r');
+      const frames = await watchPole();
+
+      expect(details).toEqual([{ poleRefused: 'gate' }]);
+      const out = frames.filter((f) => f.kind === 'bounce');
+      expect(out.length).toBeGreaterThan(0);
+      expect(out[0].reach.z).toBeGreaterThan(7.5);
+      expect(out[0].reach.z).toBeLessThan(7.6);
+      expect(frames.some((f) => f.sparks === 'gate')).toBe(true);
+    });
+
+    it('walked through, the player stands in its partner: R only sparks', async () => {
+      ctx.getGates()[0].open();
+      ctx.setPlayerPosition({ x: 15, z: 7 }); // into the door's cell: the crossing
+      PortalManager.update();
+      await jest.runAllTimersAsync();
+      expect(gameState.currentPuzzle.id).toBe('portal-b');
+      ctx.addCreature({ position: { x: 15, y: 0, z: 18 } }); // 4 ahead, in portal-b
+      await ctx.tick(16);
+
+      ctx.pressKey('r');
+      const frames = await watchPole();
+
+      expect(ctx.getInventorySlot(0)).toBeNull();
+      expect(details).toEqual([{ poleRefused: 'in-gate' }]);
+      expect(frames.every((f) => !f.rod)).toBe(true);
+      expect(frames[0].sparks).toBe('hand');
+    });
   });
 });
 

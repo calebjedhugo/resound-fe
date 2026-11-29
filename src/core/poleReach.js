@@ -9,14 +9,20 @@
  *    REACH_HALF_ANGLE of the effective camera heading, horizontally
  *    (CameraController.getView — mouse offset included, the heading a
  *    release aims along);
- *  - the player can SEE it (lineOfSight): no wall, closed or linked gate,
- *    storey slab or ramp wedge between the eye and the body's centre.
+ *  - the POLE can get to it (poleReaches): the eye's sightline to the body's
+ *    centre crosses no wall, storey slab or ramp wedge — and NO GATE, open
+ *    or closed, plain or linked (ruled 2026-11-28: the pole never goes
+ *    through a gate). Standing IN a gate's cell, every pole line starts
+ *    inside that gate, so nothing is in reach there (gateAround).
  * Creature.update keeps `isAbsorbable` (and gameState.absorb.inRange: the
  * ×N reach mark, R, the absorb hint) on exactly this rule, and its
  * `reachScore` ranks the ones in reach: best centred, then nearest.
  *
- * lineOfSight is also the release's: a creature is never let out where the
- * player couldn't see it land (core/AbsorbManager.releaseSpot).
+ * The pole line is also the release's: a creature is never let out where
+ * the player couldn't see it land, nor past a gate
+ * (core/AbsorbManager.releaseSpot). When the first thing in the line's way
+ * is a gate, poleReaches says where the pole meets it (the pole bounces off
+ * there, core/AbsorbManager).
  */
 import gameState from 'core/GameState';
 import CameraController from 'core/CameraController';
@@ -54,12 +60,16 @@ const blockersByCell = memoizeOnEntityList((entities) => {
   return cells;
 });
 
-/** Does a blocker stop a sight whose height runs over [lo, hi] in its cell? */
-function blocks(blocker, lo, hi) {
+/**
+ * Does a blocker stop a sight whose height runs over [lo, hi] in its cell?
+ * (`gatesBlock`: every gate does — the pole's rule — else an open plain gate
+ * is an empty doorway the eye sees through.)
+ */
+function blocks(blocker, lo, hi, gatesBlock) {
   const { entity } = blocker;
   // An open plain gate is an empty doorway; a door (linked gate) shows
   // ANOTHER place when open, never this area behind it
-  if (entity.type === 'gate' && entity.isOpen && !entity.link) return false;
+  if (!gatesBlock && entity.type === 'gate' && entity.isOpen && !entity.link) return false;
   return hi > blocker.y && lo < blocker.y + blocker.height;
 }
 
@@ -69,20 +79,50 @@ function underRamp(ramp, x, h, z) {
   return surface !== null && h > ramp.position.y && h < surface - 1e-6;
 }
 
+// What a cell's blocker stopped a line with, when it is not a gate
+const BLOCKED = true;
+
 /**
- * Can an eye at `from` see `to` in `area`? Walks every grid cell the
- * horizontal segment crosses (both cells where it passes exactly through a
- * corner — no squeezing between two diagonal walls): a wall or closed gate
- * (and any linked gate) whose box the sight passes through blocks it, and so
- * does a ramp's wedge it passes under; and wherever the sight crosses a
- * storey's height, that storey's slab must not be there (the floor of a
- * raised storey seen from below, or looked through from above).
- * @param {Area} area
- * @param {{x:number, y:number, z:number}} from
- * @param {{x:number, y:number, z:number}} to
- * @returns {boolean}
+ * The earliest point (share t of the segment, 0..1) where the segment
+ * crosses a storey's height over a cell with that storey (not a ramp's: a
+ * ramp joins it, it is no floor) — the ground's and the subfloors' too: a
+ * sight down into a storey below the ground passes the floor above it.
+ * Infinity if it never does.
  */
-export function lineOfSight(area, from, to) {
+function slabCrossing(grid, from, to) {
+  const dy = to.y - from.y;
+  if (Math.abs(dy) <= 1e-9) return Infinity;
+  const toCell = (v) => Math.round(v / WORLD_SCALE);
+  const lowLevel = Math.ceil(Math.min(from.y, to.y) / ELEVATION_HEIGHT);
+  const highLevel = Math.floor(Math.max(from.y, to.y) / ELEVATION_HEIGHT);
+  let first = Infinity;
+  for (let level = lowLevel; level <= highLevel; level += 1) {
+    const tCross = (level * ELEVATION_HEIGHT - from.y) / dy;
+    if (tCross > 0 && tCross < 1 && tCross < first) {
+      const cx = toCell(from.x + (to.x - from.x) * tCross);
+      const cz = toCell(from.z + (to.z - from.z) * tCross);
+      if (grid.inBounds(cx, cz) && grid.hasLevel(cx, cz, level) && !grid.getRamp(cx, cz)) {
+        first = tCross;
+      }
+    }
+  }
+  return first;
+}
+
+/**
+ * Walk the segment `from` → `to` through `area`'s grid: is it clear? Walks
+ * every grid cell the horizontal segment crosses (both cells where it
+ * passes exactly through a corner — no squeezing between two diagonal
+ * walls): a wall or closed gate (and any linked gate; with `gatesBlock`,
+ * every gate) whose box the segment passes through blocks it, and so does a
+ * ramp's wedge it passes under; and wherever it crosses a storey's height,
+ * that storey's slab must not be there (slabCrossing). When the FIRST thing
+ * in its way is a gate and `hit` is given, `hit` gets the gate, the point
+ * where the segment enters its cell (its face) and that face's outward
+ * normal (nx, nz); else `hit.gate` is null.
+ */
+function walk(area, from, to, gatesBlock, hit) {
+  if (hit) hit.gate = null;
   const grid = area && area.elevationGrid;
   if (!grid) return true;
   const cells = blockersByCell(area.entities);
@@ -90,6 +130,7 @@ export function lineOfSight(area, from, to) {
   const dz = to.z - from.z;
   const dy = to.y - from.y;
   const heightAt = (t) => from.y + dy * t;
+  const slabAt = slabCrossing(grid, from, to);
 
   // The cells the segment crosses (Amanatides & Woo), each with the stretch
   // [t0, t1] of the segment inside it
@@ -110,64 +151,133 @@ export function lineOfSight(area, from, to) {
   const tDeltaX = stepX === 0 ? Infinity : WORLD_SCALE / Math.abs(dx);
   const tDeltaZ = stepZ === 0 ? Infinity : WORLD_SCALE / Math.abs(dz);
 
-  const cellBlocks = (cx, cz, t0, t1) => {
+  // What stops the segment in a cell: null (nothing), a gate, or BLOCKED
+  const cellBlock = (cx, cz, t0, t1) => {
     const h0 = heightAt(t0);
     const h1 = heightAt(t1);
     const lo = Math.min(h0, h1);
     const hi = Math.max(h0, h1);
     const here = cells.get(`${cx},${cz}`);
-    if (here && here.some((blocker) => blocks(blocker, lo, hi))) return true;
+    let gate = null;
+    if (here) {
+      for (const blocker of here) {
+        if (blocks(blocker, lo, hi, gatesBlock)) {
+          if (blocker.entity.type !== 'gate') return BLOCKED;
+          gate = blocker.entity;
+        }
+      }
+    }
+    if (gate) return gate;
     const ramp = grid.getRamp(cx, cz);
     if (ramp) {
       for (const t of [t0, (t0 + t1) / 2, t1]) {
-        if (underRamp(ramp, from.x + dx * t, heightAt(t), from.z + dz * t)) return true;
+        if (underRamp(ramp, from.x + dx * t, heightAt(t), from.z + dz * t)) return BLOCKED;
       }
+    }
+    return null;
+  };
+
+  // Stopped at t in a cell entered across the face with normal (nx, nz)
+  const stop = (stopper, t, nx, nz) => {
+    if (hit && stopper !== BLOCKED && t <= slabAt) {
+      hit.gate = stopper;
+      hit.x = from.x + dx * t;
+      hit.y = heightAt(t);
+      hit.z = from.z + dz * t;
+      hit.nx = nx;
+      hit.nz = nz;
     }
     return false;
   };
 
   let t = 0;
+  // The face the current cell was entered across (none for the first)
+  let nx = 0;
+  let nz = 0;
   // Bounded: a segment crosses at most |Δgx| + |Δgz| + 1 cells
   for (let guard = Math.abs(endX - gx) + Math.abs(endZ - gz) + 2; guard > 0; guard -= 1) {
     const tExit = Math.min(tMaxX, tMaxZ, 1);
-    if (cellBlocks(gx, gz, t, tExit)) return false;
+    const here = cellBlock(gx, gz, t, tExit);
+    if (here) return stop(here, t, nx, nz);
     if (tExit >= 1 || (gx === endX && gz === endZ)) break;
     if (Math.abs(tMaxX - tMaxZ) < 1e-9) {
       // Exactly through a corner: the two cells beside it count too
-      if (cellBlocks(gx + stepX, gz, tExit, tExit)) return false;
-      if (cellBlocks(gx, gz + stepZ, tExit, tExit)) return false;
+      const besideX = cellBlock(gx + stepX, gz, tExit, tExit);
+      if (besideX) return stop(besideX, tExit, -stepX, 0);
+      const besideZ = cellBlock(gx, gz + stepZ, tExit, tExit);
+      if (besideZ) return stop(besideZ, tExit, 0, -stepZ);
       gx += stepX;
       gz += stepZ;
       tMaxX += tDeltaX;
       tMaxZ += tDeltaZ;
+      nx = -stepX;
+      nz = 0;
     } else if (tMaxX < tMaxZ) {
       gx += stepX;
       tMaxX += tDeltaX;
+      nx = -stepX;
+      nz = 0;
     } else {
       gz += stepZ;
       tMaxZ += tDeltaZ;
+      nx = 0;
+      nz = -stepZ;
     }
     t = tExit;
   }
+  return slabAt === Infinity;
+}
 
-  // Storey slabs: wherever the sight crosses a storey's height, over a cell
-  // with that storey (not a ramp's: a ramp joins it, it is no floor) — the
-  // ground's and the subfloors' too: a sight down into a storey below the
-  // ground passes the floor above it
-  if (Math.abs(dy) > 1e-9) {
-    const lowLevel = Math.ceil(Math.min(from.y, to.y) / ELEVATION_HEIGHT);
-    const highLevel = Math.floor(Math.max(from.y, to.y) / ELEVATION_HEIGHT);
-    for (let level = lowLevel; level <= highLevel; level += 1) {
-      const tCross = (level * ELEVATION_HEIGHT - from.y) / dy;
-      if (tCross > 0 && tCross < 1) {
-        const cx = toCell(from.x + dx * tCross);
-        const cz = toCell(from.z + dz * tCross);
-        if (grid.inBounds(cx, cz) && grid.hasLevel(cx, cz, level) && !grid.getRamp(cx, cz))
-          return false;
-      }
+/**
+ * Can an eye at `from` see `to` in `area`? No wall, closed gate, linked
+ * gate (open or not: it shows another place), ramp wedge or storey slab in
+ * the way (walk). An open plain gate is an empty doorway: seen through.
+ * @param {Area} area
+ * @param {{x:number, y:number, z:number}} from
+ * @param {{x:number, y:number, z:number}} to
+ * @returns {boolean}
+ */
+export function lineOfSight(area, from, to) {
+  return walk(area, from, to, false, null);
+}
+
+/**
+ * Can the POLE get from an eye at `from` to `to` in `area`? As
+ * lineOfSight, but every gate stops it — open or closed, plain or linked
+ * (ruled 2026-11-28). When the first thing in the way is a gate, `hit` (if
+ * given) gets it: `{ gate, x, y, z, nx, nz }` — where the line meets the
+ * gate's face and that face's outward normal; `hit.gate` is null otherwise.
+ * @param {Area} area
+ * @param {{x:number, y:number, z:number}} from
+ * @param {{x:number, y:number, z:number}} to
+ * @param {object} [hit]
+ * @returns {boolean}
+ */
+export function poleReaches(area, from, to, hit = null) {
+  return walk(area, from, to, true, hit);
+}
+
+/**
+ * The gate whose cell `position` stands in at storey `level` (the player in
+ * a doorway, open or not), or null. The cell is the one the pole line
+ * starts in (walk), so a player in a gate reaches nothing.
+ * @param {Area} area
+ * @param {{x:number, z:number}} position
+ * @param {number} level
+ * @returns {Gate|null}
+ */
+export function gateAround(area, position, level) {
+  if (!area || !area.elevationGrid) return null;
+  const gx = Math.round(position.x / WORLD_SCALE);
+  const gz = Math.round(position.z / WORLD_SCALE);
+  const here = blockersByCell(area.entities).get(`${gx},${gz}`);
+  if (!here) return null;
+  for (const { entity } of here) {
+    if (entity.type === 'gate' && Math.round(entity.position.y / ELEVATION_HEIGHT) === level) {
+      return entity;
     }
   }
-  return true;
+  return null;
 }
 
 /** Where a creature's body shows: its floating centre (CreatureLook). */
@@ -181,17 +291,14 @@ export function bodyCentreOf(creature, out = {}) {
 const scratchCentre = { x: 0, y: 0, z: 0 };
 
 /**
- * How well the pole reaches `creature` from the player now: Infinity when it
- * can't (behind the cone, or out of sight), else a score — lower is better:
- * how far off-centre its body is (as a share of the cone's half-angle) plus
- * how far away (as a share of its absorbRange). The caller has already
- * checked the area and the range (Creature.update).
+ * How far off the effective camera heading `yaw` the nearest part of
+ * `creature`'s body lies, horizontally (radians), or Infinity when that is
+ * past the pole's cone (REACH_HALF_ANGLE).
  * @param {Creature} creature
- * @param {number} distance - its real distance from the player
  * @param {number} [yaw] - the effective camera heading (defaults to now's)
  * @returns {number}
  */
-export function reachScore(creature, distance, yaw = CameraController.getView(gameState)[0]) {
+export function offCentre(creature, yaw = CameraController.getView(gameState)[0]) {
   const eye = gameState.player.position;
   const dx = creature.position.x - eye.x;
   const dz = creature.position.z - eye.z;
@@ -207,10 +314,25 @@ export function reachScore(creature, distance, yaw = CameraController.getView(ga
     const spread = Math.asin(Math.min(1, creature.size / flat));
     off = Math.max(0, Math.acos(cos) - spread);
   }
-  if (off > REACH_HALF_ANGLE) return Infinity;
-  if (
-    !lineOfSight(creature.area || gameState.activeArea, eye, bodyCentreOf(creature, scratchCentre))
-  ) {
+  return off > REACH_HALF_ANGLE ? Infinity : off;
+}
+
+/**
+ * How well the pole reaches `creature` from the player now: Infinity when it
+ * can't (behind the cone, or the pole can't get to it: poleReaches), else a
+ * score — lower is better: how far off-centre its body is (as a share of the
+ * cone's half-angle) plus how far away (as a share of its absorbRange). The
+ * caller has already checked the area and the range (Creature.update).
+ * @param {Creature} creature
+ * @param {number} distance - its real distance from the player
+ * @param {number} [yaw] - the effective camera heading (defaults to now's)
+ * @returns {number}
+ */
+export function reachScore(creature, distance, yaw = CameraController.getView(gameState)[0]) {
+  const off = offCentre(creature, yaw);
+  if (off === Infinity) return Infinity;
+  const area = creature.area || gameState.activeArea;
+  if (!poleReaches(area, gameState.player.position, bodyCentreOf(creature, scratchCentre))) {
     return Infinity;
   }
   return off / REACH_HALF_ANGLE + distance / Math.max(creature.absorbRange, 1e-6);

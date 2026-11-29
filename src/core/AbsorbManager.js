@@ -13,6 +13,16 @@
  *    the grey flash. The slot is empty after.
  * One pole action at a time: R and Space during one are ignored.
  *
+ * The pole never goes through a GATE, open or closed, plain or linked, and
+ * is never used from inside one (ruled 2026-11-28; core/poleReach
+ * poleReaches / gateAround). A refusal for a gate is shown, not only
+ * flashed: with a gate in the pole's way the rod jabs out, BOUNCES off the
+ * gate's face and sparks fly there (entities/PoleSparks); standing in a
+ * gate, the rod stays in the hand and only sparks fly from it. Either way
+ * the slot flashes grey as any refusal does, its detail saying why
+ * (`poleRefused: 'gate' | 'in-gate'`; plus `releaseRefused` for Space, so
+ * the release marker flares red too).
+ *
  * The look (entities/PoleLook, entities/CreatureLook's suck): an absorb
  * EXTENDS the pole until its tip touches the creature's near surface (the
  * side facing the player), DRAWS the creature into the tip — deformed toward
@@ -36,7 +46,8 @@ import CollisionDetector from 'core/CollisionDetector';
 import WorldMemory from 'core/WorldMemory';
 import HintMemory from 'core/HintMemory';
 import Tape from 'core/Tape';
-import { lineOfSight } from 'core/poleReach';
+import { REACH_HALF_ANGLE, bodyCentreOf, gateAround, offCentre, poleReaches } from 'core/poleReach';
+import { getDistance } from 'core/utils';
 import { messiaenColourCached, midiOf } from 'core/messiaenColour';
 import {
   CREATURE_HOVER_HEIGHT,
@@ -49,6 +60,7 @@ import {
 import Creature from 'entities/Creature';
 import { harmonyLightInto } from 'entities/CreatureLook';
 import PoleLook from 'entities/PoleLook';
+import { SPARK_COLOUR } from 'entities/PoleSparks';
 import flashSlot from 'ui/slotFlash';
 
 // The timeline, in seconds (scaled by the dev slow-motion factor)
@@ -58,6 +70,17 @@ export const POLE_TIMES = Object.freeze({
   flare: 0.12, // the tip flares in the creature's colour
   retract: 0.25, // back into the hand
 });
+
+// A bounce off a gate (seconds, scaled by the dev slow-motion factor): a
+// quick jab out to the gate's face (accelerating: it hits), then snapped
+// back (fast at first, easing home) while the tip's flare dies
+export const BOUNCE_TIMES = Object.freeze({ extend: 0.16, rebound: 0.3 });
+// With no creature in mind, R still meets a gate this far straight ahead
+// (world units: a creature seen through a door is in another area)
+export const BOUNCE_REACH = 5;
+// The tip stops this far short of the gate's face (its radius and a little:
+// a door's panel writes depth, and the tip draws over it)
+const BOUNCE_STANDOFF = 0.06;
 
 // A release's reach-out, flare and pour (extend + flare + draw) fit into
 // the time left before the beat it sings on, finishing this long before it
@@ -107,6 +130,13 @@ class AbsorbManager {
     this._tip = { x: 0, y: 0, z: 0 };
     this._releaseCentre = { x: 0, y: 0, z: 0 };
     this._colour = [1, 1, 1];
+    // Where a gate stops the pole (poleReaches' hit), and scratch for it
+    this._hit = { gate: null, x: 0, y: 0, z: 0, nx: 0, nz: 0 };
+    this._probe = { gate: null, x: 0, y: 0, z: 0, nx: 0, nz: 0 };
+    this._centre = { x: 0, y: 0, z: 0 };
+    this._ahead = { x: 0, y: 0, z: 0 };
+    // Refusals thrown so far, by why (tests, debugging)
+    this.refusals = { gate: 0, 'in-gate': 0 };
   }
 
   /**
@@ -123,9 +153,14 @@ class AbsorbManager {
     return this._action !== null;
   }
 
-  /** The action under way: 'absorb', 'release' or null. */
+  /** The action under way: 'absorb', 'release', 'bounce' (off a gate) or null. */
   get kind() {
     return this._action ? this._action.kind : null;
+  }
+
+  /** Where the pole is reaching for in the action under way (world), or null. */
+  get reachingFor() {
+    return this._action ? this._tip : null;
   }
 
   /**
@@ -153,9 +188,15 @@ class AbsorbManager {
   /** R: absorb the nearest absorbable creature (see the header). */
   absorb() {
     if (this.busy) return false;
-    const creature = this.target();
-    if (!creature || !Tape.hasRoom()) {
+    if (!Tape.hasRoom()) {
       flashSlot('silent');
+      return false;
+    }
+    if (this._refusedInGate(null)) return false;
+    const creature = this.target();
+    if (!creature) {
+      if (this._gateInTheWay(this._hit)) this._bounce(this._hit, null);
+      else flashSlot('silent');
       return false;
     }
     this._action = { kind: 'absorb', phase: 'extend', t: 0, creature, connected: false };
@@ -170,11 +211,20 @@ class AbsorbManager {
     const { inventory, activeSlot } = gameState.player;
     const held = inventory[activeSlot];
     const area = gameState.activeArea;
-    const spot = held && area ? this.releaseSpot(held.spec.size) : null;
-    if (!spot || !spot.valid) {
-      // A creature in hand and nowhere good for it: the floor marker flares
-      // red too (ui/ReleaseMarker)
-      flashSlot('silent', held && spot ? { releaseRefused: true } : null);
+    if (!held || !area) {
+      flashSlot('silent');
+      return false;
+    }
+    // A creature in hand and nowhere good for it: the floor marker flares
+    // red too (ui/ReleaseMarker)
+    if (this._refusedInGate({ releaseRefused: true })) return false;
+    const spot = this.releaseSpot(held.spec.size);
+    if (!spot.valid) {
+      if (this._gateOnTheWayTo(spot, held.spec.size, this._hit)) {
+        this._bounce(this._hit, { releaseRefused: true });
+      } else {
+        flashSlot('silent', { releaseRefused: true });
+      }
       return false;
     }
     // Its first note sounds on the beat of the press (the late grace) or
@@ -212,11 +262,124 @@ class AbsorbManager {
    * @param {number} deltaTime - seconds
    */
   update(deltaTime) {
+    const dt = Math.max(0, deltaTime) / this._slowmo;
+    if (this.pole) this.pole.update(dt); // sparks in the air
     const action = this._action;
     if (!action) return;
-    action.t += Math.max(0, deltaTime) / this._slowmo;
+    action.t += dt;
     if (action.kind === 'absorb') this._advanceAbsorb(action);
+    else if (action.kind === 'bounce') this._advanceBounce(action);
     else this._advanceRelease(action);
+  }
+
+  /**
+   * Is the player standing in a gate? Then the pole is refused there: no
+   * rod, sparks from the hand, the grey flash (with `detail`).
+   */
+  _refusedInGate(detail) {
+    const area = gameState.activeArea;
+    const { position, elevation } = gameState.player;
+    if (!gateAround(area, position, Math.round(elevation || 0))) return false;
+    this.refusals['in-gate'] += 1;
+    flashSlot('silent', { ...detail, poleRefused: 'in-gate' });
+    if (this.pole) this.pole.sparkAtHand();
+    return true;
+  }
+
+  /**
+   * R found nothing in reach: is a GATE what stopped it? Of the creatures
+   * that would be in reach but for a gate (in range, in front, the pole's
+   * line stopped first by a gate), the best placed as R ranks them; else a
+   * gate straight ahead within BOUNCE_REACH (an open door shows a creature
+   * in ANOTHER area: R aimed at it meets the door). Writes where the pole
+   * meets the gate into `out`.
+   */
+  _gateInTheWay(out) {
+    const area = gameState.activeArea;
+    if (!area || !area.entityManager) return false;
+    const eye = gameState.player.position;
+    const [yaw] = CameraController.getView(gameState);
+    const probe = this._probe;
+    let best = Infinity;
+    for (const creature of area.entityManager.getByType('creature')) {
+      if (creature.held || creature.silenced) continue; // eslint-disable-line no-continue
+      const distance = getDistance(creature.position, eye);
+      if (distance > creature.absorbRange) continue; // eslint-disable-line no-continue
+      const off = offCentre(creature, yaw);
+      if (off === Infinity) continue; // eslint-disable-line no-continue
+      poleReaches(area, eye, bodyCentreOf(creature, this._centre), probe);
+      const score = off / REACH_HALF_ANGLE + distance / Math.max(creature.absorbRange, 1e-6);
+      if (probe.gate && score < best) {
+        best = score;
+        Object.assign(out, probe);
+      }
+    }
+    if (best < Infinity) return true;
+    const ahead = this._ahead;
+    ahead.x = eye.x - Math.sin(yaw) * BOUNCE_REACH;
+    ahead.y = eye.y;
+    ahead.z = eye.z - Math.cos(yaw) * BOUNCE_REACH;
+    poleReaches(area, eye, ahead, out);
+    return Boolean(out.gate);
+  }
+
+  /**
+   * Space found no good spot: is a gate in the pole's way to it (the spot
+   * of a body of `radius`)? Writes where the pole meets it into `out`.
+   */
+  _gateOnTheWayTo(spot, radius, out) {
+    const centre = this._centre;
+    centre.x = spot.x;
+    centre.y = spot.y + radius + CREATURE_HOVER_HEIGHT;
+    centre.z = spot.z;
+    poleReaches(gameState.activeArea, gameState.player.position, centre, out);
+    return Boolean(out.gate);
+  }
+
+  /** The pole jabs out to the gate at `hit`, sparks, bounces back. */
+  _bounce(hit, detail) {
+    this.refusals.gate += 1;
+    flashSlot('silent', { ...detail, poleRefused: 'gate' });
+    // Its tip just short of the face, back along the line toward the eye
+    const eye = gameState.player.position;
+    const bx = eye.x - hit.x;
+    const by = eye.y - hit.y;
+    const bz = eye.z - hit.z;
+    const back = Math.hypot(bx, by, bz) || 1;
+    const standoff = Math.min(BOUNCE_STANDOFF, back);
+    this._tip.x = hit.x + (bx / back) * standoff;
+    this._tip.y = hit.y + (by / back) * standoff;
+    this._tip.z = hit.z + (bz / back) * standoff;
+    for (let i = 0; i < 3; i += 1) this._colour[i] = SPARK_COLOUR[i];
+    this._action = {
+      kind: 'bounce',
+      phase: 'extend',
+      t: 0,
+      at: { x: this._tip.x, y: this._tip.y, z: this._tip.z },
+      nx: hit.nx,
+      nz: hit.nz,
+      gate: hit.gate,
+    };
+    this._showPole(0, 0);
+  }
+
+  _advanceBounce(action) {
+    const { extend, rebound } = BOUNCE_TIMES;
+    if (action.phase === 'extend') {
+      const k = Math.min(1, action.t / extend);
+      this._showPole(k * k, 0);
+      if (action.t < extend) return;
+      // It hits: sparks off the face
+      if (this.pole) this.pole.sparkAt(action.at, action.nx, action.nz);
+      action.t -= extend;
+      action.phase = 'rebound';
+    }
+    if (action.phase === 'rebound') {
+      const k = Math.min(1, action.t / rebound);
+      this._showPole((1 - k) ** 3, Math.max(0, 1 - k * 3));
+      if (action.t < rebound) return;
+      this._finish();
+    }
   }
 
   _advanceAbsorb(action) {
@@ -341,6 +504,8 @@ class AbsorbManager {
    * leaves); a release comes alive where it is.
    */
   finishNow() {
+    // Sparks off this area's gate would hang in the next area's space
+    if (this.pole) this.pole.sparks.clear();
     const action = this._action;
     if (!action) return;
     if (action.kind === 'absorb' && action.connected) {
@@ -355,7 +520,7 @@ class AbsorbManager {
   /** A new world (or the menu): drop the action, the pole in hand. */
   reset() {
     this._action = null;
-    if (this.pole) this.pole.hide();
+    if (this.pole) this.pole.clear();
   }
 
   /**
@@ -373,9 +538,10 @@ class AbsorbManager {
    * waystone gate aims), on the player's own layer. Valid only if every
    * cell the body covers is walkable at that layer (no cliff edge under
    * it, off-grid, ramp) and holds no wall, gate (open or not), fountain or
-   * waystone, nothing on the way there is a wall or closed gate, the player
-   * can SEE where it lands (core/poleReach lineOfSight: never past a wall's
-   * corner, a closed gate or a door), and the body collides with nothing
+   * waystone, nothing on the way there is a wall or gate (open or not: the
+   * pole never goes through a gate), the pole can get where it lands
+   * (core/poleReach poleReaches: never past a wall's corner, nor any gate;
+   * so never from inside a gate), and the body collides with nothing
    * (creatures, the player). The same object
    * every call (no garbage: the release hint asks every frame).
    * @param {number} [radius]
@@ -420,7 +586,7 @@ class AbsorbManager {
     centre.x = spot.x;
     centre.y = spot.y + radius + CREATURE_HOVER_HEIGHT;
     centre.z = spot.z;
-    if (!lineOfSight(area, position, centre)) return spot;
+    if (!poleReaches(area, position, centre)) return spot;
     const blocked = CollisionDetector.checkCollision(
       { x: spot.x, y: spot.y, z: spot.z },
       radius,
@@ -450,7 +616,7 @@ class AbsorbManager {
         Math.abs(e.position.y - y) < ELEVATION_HEIGHT / 2;
       if (there) {
         if (e.type === 'wall') return false;
-        if (e.type === 'gate' && (whole || !e.isOpen)) return false;
+        if (e.type === 'gate') return false; // the pole never goes through one
         if (whole && (e.type === 'fountain' || e.type === 'waystone')) return false;
       }
     }

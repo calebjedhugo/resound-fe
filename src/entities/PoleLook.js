@@ -16,9 +16,15 @@
  * The pole's transform follows the camera, so it is placed as it draws — the
  * one thing render-time code may move, being in no scene any other pass
  * draws. Unlit ShaderMaterials; nothing allocated per frame.
+ *
+ * A refused pole throws SPARKS (entities/PoleSparks, ruled 2026-11-28): off
+ * a gate's face where the rod bounces, or from the hand while the rod stays
+ * in it (the player in a gate). They draw in the same scene, with or without
+ * the rod.
  */
 import * as THREE from 'three';
 import { NO_CLIP_PLANES } from 'core/passContext';
+import PoleSparks, { sparkStandIn } from 'entities/PoleSparks';
 
 // The hand: where the pole leaves the view, in camera space (x right, y up,
 // -z ahead). Just below the bottom edge at this depth (75° vertical field),
@@ -161,6 +167,9 @@ export function standInMaterials() {
   return { rod: ROD_MATERIAL, tip: TIP_MATERIAL, glow: GLOW_MATERIAL };
 }
 
+/** ShaderPrewarm's stand-in for the sparks (a spark cloud, in their material). */
+export { sparkStandIn };
+
 const UP = new THREE.Vector3(0, 1, 0);
 
 class PoleLook {
@@ -184,6 +193,10 @@ class PoleLook {
     this.glow = new THREE.Mesh(BALL_GEOMETRY, GLOW_MATERIAL);
     this.root.add(this.tip);
     this.root.add(this.glow);
+    // The sparks: in world space (or riding with the camera), never under
+    // the rod's root
+    this.sparks = new PoleSparks();
+    this.scene.add(this.sparks.object);
 
     // What core/AbsorbManager asked for this frame
     this._target = new THREE.Vector3();
@@ -216,10 +229,31 @@ class PoleLook {
     }
   }
 
-  /** Back in the hand: nothing draws. */
+  /** Back in the hand: the rod draws no more (sparks in the air fly on). */
   hide() {
     this._extend = 0;
     this._flare = 0;
+  }
+
+  /** Sparks off a gate's face at `point` (world), out along its normal (nx, 0, nz). */
+  sparkAt(point, nx, nz) {
+    this.sparks.at(point, nx, nz);
+  }
+
+  /** Sparks from the hand, the rod never shown. */
+  sparkAtHand() {
+    this.sparks.atHand();
+  }
+
+  /** Advance what is in the air. @param {number} deltaTime - seconds */
+  update(deltaTime) {
+    this.sparks.update(deltaTime);
+  }
+
+  /** Nothing out, nothing in the air (a new world, a crossing). */
+  clear() {
+    this.hide();
+    this.sparks.clear();
   }
 
   /**
@@ -239,11 +273,13 @@ class PoleLook {
    * @param {THREE.Camera} camera - the player's
    */
   render(renderer, camera) {
-    if (!this.visible) {
-      this.root.visible = false;
+    if (!this.visible) this.root.visible = false;
+    if (!this.visible && !this.sparks.live) {
+      this.sparks.object.visible = false;
       return;
     }
-    this._place(camera);
+    if (this.visible) this._place(camera);
+    this.sparks.place(camera, renderer);
     const { autoClear } = renderer;
     const planes = renderer.clippingPlanes;
     renderer.autoClear = false;

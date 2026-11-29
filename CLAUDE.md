@@ -574,16 +574,26 @@ instead of "fixing" it.
   inventory holds CREATURES"). R takes, of the creatures with
   `isAbsorbable` (active area, real distance ≤ `audibleRange × 0.5`, IN
   FRONT — body within `REACH_HALF_ANGLE` 40° of the effective camera yaw —
-  and IN SIGHT: `core/poleReach` `lineOfSight`; `gameState.absorb.inRange`),
+  and the POLE'S LINE clear: `core/poleReach` `poleReaches` — the eye's
+  sightline with EVERY gate a stop; `gameState.absorb.inRange`),
   the lowest `reachScore` (best centred, then nearest) into the cursor slot, or — the cursor slot
   holding one — a new slot at the end (`Tape.slotForAbsorb`); nothing in
   reach / a full strip = grey slot flash. Space releases the cursor slot's
   creature `RELEASE_DISTANCE` (2.5) ahead along the effective camera yaw,
   only on walkable floor of the player's layer where its radius fits and
-  the eye can see it land (`releaseSpot`, `lineOfSight`); else grey flash.
+  the pole can get there (`releaseSpot`, `poleReaches`); else grey flash.
   **The reach mark (×N), the R hint and R all read `inRange`** — never give
   one of them its own eligibility rule ONE pole action at a time. Plain presses
   (no tap/hold), keyboard and pad alike
+- **The pole never goes through a gate, nor is used from inside one**
+  (ruled 2026-11-28, DESIGN.md): open or closed, plain or door, a gate stops
+  `poleReaches` (an open plain gate still passes `lineOfSight`, the eye's);
+  standing in a gate's cell (`gateAround`) nothing is in reach. Refusals are
+  SHOWN: a gate in the way → the `'bounce'` pole action (rod jabs to the
+  gate's face, sparks there, snaps back; `BOUNCE_TIMES`, `BOUNCE_REACH`); in
+  a gate → sparks from the hand, the rod never shown. Both flash grey with
+  `poleRefused: 'gate' | 'in-gate'` (+ `releaseRefused` for Space; the
+  release marker stays up through a bounce)
 - **A slot holds a SPEC, not a song**: `{id, spec, colour, css}`, spec =
   `Creature.toSpec()` (song, interval, audibleRange, size, maxSpeed,
   `voice`, `phase`). **Voice = the Theremin's rolled voice** (warmth,
@@ -615,7 +625,10 @@ instead of "fixing" it.
   from the side. The creature deforms in the SHARED body vertex shader
   (`uSuck` 0..1, `uTip` in object space; `SUCK_GLSL` + its JS twin
   `suckPoint` — change both), set by `CreatureLook.setSuck` (halo +
-  `lightInto` fade with it; `frustumCulled` off while deformed)
+  `lightInto` fade with it; `frustumCulled` off while deformed). The sparks
+  (`entities/PoleSparks`, tunables at its top) are ONE `THREE.Points` draw
+  in the pole's scene, placed in the vertex shader from the burst's time
+  (nothing per frame but uniforms), their program warmed by `sparkStandIn`
 - The strip (`core/Tape.js`, cap `TAPE_SLOT_CAP`): ←/→ move the cursor (→ on
   a filled last slot appends). No delete. **The cleanser is the WAYSTONE**
   (`entities/Waystone.js`, ruled 2026-11-23): it clears nothing, it only
