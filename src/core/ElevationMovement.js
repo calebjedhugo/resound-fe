@@ -1,5 +1,13 @@
 import { ELEVATION_HEIGHT } from 'core/constants';
 
+// Between two ramps a step may climb or drop at most this many storeys
+// where their surfaces meet (as stepping onto or off a ramp can: one). A
+// chain's ramps meet flush; two ramps a storey apart side by side (or one
+// left a storey low at another's top) are a storey's step; two storeys
+// apart is a wall. Measured from the surfaces' heights, never the ramps'
+// directions, so a ramp at any angle needs nothing new here.
+const RAMP_TO_RAMP_MAX_STEP = 1 + 1e-6;
+
 /**
  * Get the world-space Y for the floor surface at a position.
  * Uses ramp.getYAtPosition when on a ramp cell, otherwise the cell's walkable
@@ -63,7 +71,9 @@ function canTraverse(fromGrid, toGrid, fromElevation, toElevation, elevationGrid
   // fixed levels (not Math.round of the fractional mid-ramp elevation) avoids
   // an invisible-wall seam at ramp mid-height.
   if (fromRamp) {
-    if (toRamp) return true; // ramp-to-ramp
+    // Ramp to ramp: their surfaces must meet (fromElevation / toElevation
+    // are the heights either side of the step, in storeys)
+    if (toRamp) return Math.abs(fromElevation - toElevation) <= RAMP_TO_RAMP_MAX_STEP;
     return (
       elevationGrid.hasLevel(toGrid.x, toGrid.z, fromRamp.elevation) ||
       elevationGrid.hasLevel(toGrid.x, toGrid.z, fromRamp.elevation + 1)

@@ -138,7 +138,9 @@ describe('Drawing the level as the game does', () => {
 
     undo.updateEntity(ramp, { data: { direction: 'east' } });
     layer.sync(undo);
-    expect(rampMesh().rotation.y).toBeCloseTo(Math.PI / 2); // the game's own east
+    // The game's own east: -PI/2 turns the wedge's high edge (local -Z) to +x,
+    // as the spawn faces east (was +PI/2, drawn rising west: fixed 2026-11-28)
+    expect(rampMesh().rotation.y).toBeCloseTo(-Math.PI / 2);
   });
 
   it('the spawn shows the way the player looks at the start, and turns with it', () => {

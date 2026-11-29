@@ -1037,6 +1037,61 @@ Rulings (designer, 2026-11-22):
   render as thin **slabs** (visible undersides + edge faces), and ramps are
   double-sided + glow with **marker posts** at the top edge so they read from
   every angle, including when hunting for the way down.
+- **Ramp chains** (asked for 2026-11-28: "Two consecutive ramps don't
+  continue elevating the player. That should work."): a ramp's
+  `position.y` is its FOOT, so a chain is ramps on storeys 0, 1, 2 … each
+  on the cell the last one's top leads onto — and the game always walked
+  that, smoothly, up and down. The editor didn't build it: R one cell on
+  put the second ramp on the SAME storey, so its foot was a storey below
+  the first's top (the player dropped back to the ground and climbed the
+  same storey again). Now R (✕, a click) on the cell a ramp's top leads
+  onto, from that ramp's storey or its top's, puts the new ramp ON that
+  top — a storey up, rising the same way, the active storey following it
+  (so R, ↑, R, ↑, R climbs three). T / △ turns it after (a corner). The
+  ramp's tile comes with it as with any placement; the floor past the
+  last top is the designer's (the validator warns without it).
+- **Ramp meets ramp** (2026-11-28): stepping from one ramp onto another
+  is allowed where their surfaces are at most a storey apart (as stepping
+  on or off a ramp's side can be); two storeys apart is a wall. Ramps side
+  by side on one storey cross at the same height. A **corner** (a chain's
+  next ramp turned with T) is entered from its side: flush only at its
+  low end, a step up toward its high end — a smooth turn wants a landing
+  tile between the two ramps.
+- **East and west ramps were drawn backwards** until 2026-11-28 (an east
+  ramp's wedge rose to the west while it was walked rising east); the
+  wedge now turns by its heading (`core/rampGeometry` `headingYaw`).
+- **Ramps at any angle** (not built; the designer, 2026-11-28: "I may
+  want to improve ramps to be able to be at any angle. Not right now").
+  What the code already takes for it: a ramp's height is sampled from a
+  unit HEADING and its rise over its run (`core/rampGeometry`
+  `rampProgress`, `Ramp.heading`/`rise`/`run`), the wedge turns by
+  `headingYaw(heading)`, and ramp-to-ramp steps compare surface heights,
+  not directions. What it would still need:
+  - **Data**: an optional `heading` in degrees (0 north, 90 east,
+    clockwise from above) beside `direction`, which stays for the four
+    quarter turns and as the fallback (older files load unchanged);
+    `rampHeading` reads either.
+  - **Footprint**: today a ramp fills its cell and `getYAtPosition`
+    clips to the cell's square. Turned 45°, either the wedge stays square
+    (clipped, its high edge a diagonal: the cell's corners at mid-height)
+    or it spans cells (a run longer than one cell, registered in every
+    cell it covers — `ElevationGrid` holds one ramp per cell now).
+  - **Ends**: which cells it joins. `rampHighCell`, the validator's
+    "leads onto" warning, the floor's ramp-end edge lines
+    (`Floor.addCliffEdges`) and the editor's chain rule all assume the
+    high end faces one neighbour; at an angle the top edge touches two,
+    so those become "the cells whose shared edge the top crosses".
+  - **Collision**: `canTraverse` lets a mover off a ramp onto either of
+    its storeys and onto it from either, by cell; nothing there depends
+    on the angle, but a diagonal top would need the landing check per
+    point (the surface height either side, as ramp-to-ramp already is).
+  - **Editor**: T / △ turns a quarter now; an angle wants a finer step
+    (15° or 22.5°, with Shift / L2 for the reverse), and the property
+    panel a heading field. The schematic's tilted box would turn by the
+    heading too.
+  - **Rendering**: the shared wedge geometry works at any yaw; its
+    chevrons are in local space, so they follow. Only a run over several
+    cells needs its own (scaled) geometry or an instance scale.
 
 - **The editor draws the game's look** (2026-11-23; the designer asked for
   "the updated look for the creatures" in the editor): the level as the game

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WORLD_SCALE, ELEVATION_HEIGHT } from 'core/constants';
 import ElevationGrid from 'core/ElevationGrid';
+import { rampHeading } from 'core/rampGeometry';
 import Entity from 'entities/Entity';
 import { createFloorMaterial } from 'entities/EnvironmentLook';
 
@@ -13,20 +14,13 @@ const EDGE_WIDTH = 0.07;
 const EDGE_DROP = 0.06;
 const EDGE_LIFT = 0.004;
 
-// Grid step toward each neighbour, and the direction a ramp's HIGH edge
-// faces (Ramp: its high edge is at -Z before rotation, "north")
+// Grid step toward each neighbour
 const SIDES = [
   { dx: 0, dz: -1 },
   { dx: 1, dz: 0 },
   { dx: 0, dz: 1 },
   { dx: -1, dz: 0 },
 ];
-const RAMP_UP = {
-  north: { dx: 0, dz: -1 },
-  east: { dx: 1, dz: 0 },
-  south: { dx: 0, dz: 1 },
-  west: { dx: -1, dz: 0 },
-};
 
 // The cut's owner of a piece no cell owns (an older level's whole ground):
 // a storey far below any, so the editor's cutaway never ghosts it
@@ -143,7 +137,9 @@ function addCliffEdges(builder, grid, ramps, walls, tiles, gridSize = 0, wallTop
   const rampJoins = (x, z, toward, level) => {
     const ramp = rampAt.get(`${x},${z}`);
     if (!ramp) return false;
-    const up = RAMP_UP[ramp.direction] || RAMP_UP.north;
+    // The way its HIGH edge faces (core/rampGeometry), as a grid step
+    const heading = rampHeading(ramp.direction);
+    const up = { dx: Math.round(heading.x), dz: Math.round(heading.z) };
     const highEnd = up.dx === toward.dx && up.dz === toward.dz;
     const lowEnd = up.dx === -toward.dx && up.dz === -toward.dz;
     return (highEnd && ramp.y + 1 === level) || (lowEnd && ramp.y === level);

@@ -48,6 +48,7 @@ import elevationBasic from '../fixtures/puzzles/elevation-basic.json';
 import elevationRamp from '../fixtures/puzzles/elevation-ramp.json';
 import creatureElevationRamp from '../fixtures/puzzles/creature-elevation-ramp.json';
 import creatureElevationBlocked from '../fixtures/puzzles/creature-elevation-blocked.json';
+import rampsConsecutive from '../fixtures/puzzles/ramps-consecutive.json';
 import creatureWallSlide from '../fixtures/puzzles/creature-wall-slide.json';
 import creaturePush from '../fixtures/puzzles/creature-push.json';
 import creatureChain from '../fixtures/puzzles/creature-chain.json';
@@ -154,6 +155,7 @@ const TEST_PUZZLES = {
   'elevation-ramp': elevationRamp,
   'creature-elevation-ramp': creatureElevationRamp,
   'creature-elevation-blocked': creatureElevationBlocked,
+  'ramps-consecutive': rampsConsecutive,
   'creature-wall-slide': creatureWallSlide,
   'creature-push': creaturePush,
   'creature-chain': creatureChain,

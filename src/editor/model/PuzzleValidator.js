@@ -6,6 +6,7 @@
  */
 import { WORLD_SCALE, ELEVATION_HEIGHT } from 'core/constants';
 import SongMatcher from 'core/SongMatcher';
+import { rampHighCell } from 'core/rampGeometry';
 import { GATE_FACINGS, isValidGateId } from 'editor/util/gateIds';
 
 const VALID_PITCH = /^[A-G][#b]?\d$/;
@@ -33,14 +34,6 @@ function songPitches(song) {
   }
   return pitches;
 }
-
-// A ramp's high end leads onto the cell this way (its `direction`)
-const RAMP_UP = {
-  north: { dx: 0, dz: -1 },
-  east: { dx: 1, dz: 0 },
-  south: { dx: 0, dz: 1 },
-  west: { dx: -1, dz: 0 },
-};
 
 /**
  * What stops the game building the level at all: an entity it refuses to
@@ -306,9 +299,11 @@ export function validatePuzzle(model) {
   // own cell's floor is checked with every entity's)
   for (const ramp of ramps) {
     const upperElevation = ramp.y + 1;
-    const up = RAMP_UP[ramp.data && ramp.data.direction] || RAMP_UP.north;
-    const hx = ramp.x + up.dx;
-    const hz = ramp.z + up.dz;
+    const { x: hx, z: hz } = rampHighCell({
+      x: ramp.x,
+      z: ramp.z,
+      direction: ramp.data && ramp.data.direction,
+    });
     if (!hasFloorAt(hx, hz, upperElevation)) {
       warnings.push(
         `Ramp (id=${ramp.id}) at (${ramp.x}, ${ramp.z}) leads onto (${hx}, ${hz}), which has no floor at elevation ${upperElevation}`

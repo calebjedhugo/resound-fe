@@ -359,6 +359,12 @@ instead of "fixing" it.
   `priorLevel` to `getFloorY`/`getEffectiveElevation`/`canTraverse` to stay on
   their own layer. Change layers only via ramps. `motion.js` and the test
   harness's movement integrator (`testUtils.js`) must stay in sync.
+- **Ramps** (`core/rampGeometry`): one table of HEADINGS (unit vectors,
+  north = -z); height = `rampProgress` along the heading × rise, the
+  wedge turned by `headingYaw` — never switch on the direction's name
+  (any-angle ramps may come: DESIGN.md "Ramps at any angle"). A chain is
+  ramps on successive storeys (`position.y` = the foot); ramp-to-ramp
+  steps go where the surfaces are ≤ 1 storey apart (`canTraverse`)
 - **Collision response is centralized** in `core/SlideResolver` (`resolveSlide`):
   elevation-aware, axis-separated **wall/cliff sliding** — a mover hitting a
   surface at an angle slides ALONG it instead of stopping dead. Used by

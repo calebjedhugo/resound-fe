@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WORLD_SCALE, ELEVATION_HEIGHT } from 'core/constants';
+import { rampHeading, headingYaw, rampProgress, RAMP_RISE, RAMP_RUN } from 'core/rampGeometry';
 import Entity from 'entities/Entity';
 import { RAMP_GEOMETRY, RAMP_MATERIAL, bindRampLight } from 'entities/EntityLook';
 
@@ -8,6 +9,12 @@ class Ramp extends Entity {
     super('ramp', position, data);
     this.direction = data.direction || 'north';
     this.elevation = Math.round(position.y / ELEVATION_HEIGHT);
+    // The way it rises (a unit vector on the ground) and how much over how
+    // far (core/rampGeometry): height sampling and the drawn turn read these,
+    // never the direction's name
+    this.heading = rampHeading(this.direction);
+    this.rise = RAMP_RISE;
+    this.run = RAMP_RUN;
     // A ghost in the editor's cutaway (entities/CutawayLook); never in the game
     this.ghost = false;
     this.createMesh();
@@ -24,14 +31,9 @@ class Ramp extends Entity {
 
     const baseY = this.elevation * ELEVATION_HEIGHT;
     this.mesh.position.set(this.position.x, baseY, this.position.z);
-
-    const rotations = {
-      north: 0,
-      east: Math.PI / 2,
-      south: Math.PI,
-      west: -Math.PI / 2,
-    };
-    this.mesh.rotation.y = rotations[this.direction] || 0;
+    // Turned to rise along its heading (east was drawn rising WEST, and
+    // west east, while it was walked the other way: fixed 2026-11-28)
+    this.mesh.rotation.y = headingYaw(this.heading);
     // Lit by its own area's creatures (the material is shared)
     this.mesh.onBeforeRender = () => bindRampLight(this.area, this.ghost);
   }
@@ -49,27 +51,9 @@ class Ramp extends Entity {
       return null;
     }
 
-    let progress;
-    switch (this.direction) {
-      case 'north':
-        progress = (hw - localZ) / WORLD_SCALE;
-        break;
-      case 'south':
-        progress = (hw + localZ) / WORLD_SCALE;
-        break;
-      case 'east':
-        progress = (hw + localX) / WORLD_SCALE;
-        break;
-      case 'west':
-        progress = (hw - localX) / WORLD_SCALE;
-        break;
-      default:
-        progress = 0;
-    }
-
-    progress = Math.max(0, Math.min(1, progress));
-    const baseY = this.elevation * ELEVATION_HEIGHT;
-    return baseY + progress * ELEVATION_HEIGHT;
+    // How far up it is: the offset along the heading over the run
+    const progress = rampProgress(localX, localZ, this.heading, this.run);
+    return this.elevation * ELEVATION_HEIGHT + progress * this.rise;
   }
 }
 

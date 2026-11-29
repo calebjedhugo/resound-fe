@@ -212,6 +212,9 @@ The `direction` field indicates which edge is the **high end**:
 - Players and creatures can traverse ramps to change elevation
 - Movement between different elevation levels is blocked without a ramp
 - Elevation boundaries act as implicit walls, and so does the edge of a tile-built level's floor
+- From one ramp onto another: allowed where their surfaces are at most one storey apart (two storeys apart is a wall)
+
+**Chains:** ramps climbing several storeys stack: each ramp's `position.y` is one more than the last's, on the cell the last one's high end leads onto, rising the same way (a ramp at `y: 0` rising north at z 5, then `y: 1` rising north at z 4, then `y: 2` at z 3). Each stands on its own tile at its `y`. A second ramp left on the SAME `y` starts a storey below the first's top. The editor builds chains this way (R past a ramp's top).
 
 ## Gate Links (Portals)
 
