@@ -40,6 +40,8 @@ const SHORTCUTS = [
     'Cursor there; no floor: place the chosen type with its floor (floor only: the tile); else select',
   ],
   ['P C G W R L', 'Place spawn / creature / gate / wall / ramp / waystone (brings its floor)'],
+  ["R past a ramp's top", 'The next ramp of a chain: on its top, a storey up, rising the same way'],
+  ['T', 'Turn the ramp / spawn under the cursor (else the selected ramp) a quarter clockwise'],
   ['Shift + Arrows', 'Move the entity under the cursor'],
   ['Option + Up/Down', 'Storey up / down'],
   ['Shift + Option + Up/Down', 'Carry the entity up / down a storey'],

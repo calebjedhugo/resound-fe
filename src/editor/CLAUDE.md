@@ -324,7 +324,21 @@ edits show up in the game on a manual reload.
   default, not written; kept when the spawn moves): the game starts the
   world looking that way (`PuzzleLoader.placePlayerAtStart`), Play glides
   onto it. Drawn as a nose on the schematic cone and an arrowhead past the
-  game look's ring. Turned by the pad's Triangle (no key yet).
+  game look's ring. Turned by the pad's Triangle or T.
+- **T turns** (2026-11-28; the designer: "t can turn the ramps, that's
+  fine."): the ramp / spawn under the cursor, else the selected ramp, a
+  quarter clockwise (`EditorApp.turnAtCursor`, Triangle's turn WITHOUT its
+  song-editor fallback; a toast if nothing turns). Below the text-field
+  guard, and the song editor owns its own T (tie) while open. The HUD
+  names a ramp's rise / the spawn's facing under the cursor ("T / △ turns
+  it"); the ? help lists it.
+- **Ramp chains** (2026-11-28, DESIGN.md "Ramp chains"): R / ✕ / a click
+  with Ramp chosen on the cell a ramp's top leads onto, the active storey
+  that ramp's or its top's, places the new ramp ON that top: a storey up,
+  rising the same way, and the active storey follows it
+  (`EditorApp._rampChainAt`, `core/rampGeometry` `rampHighCell`). So R,
+  ↑, R, ↑, R builds three; T turns one for a corner. Elsewhere a ramp
+  goes on the active storey rising north, as before.
 
 ## The viewport's look (2026-11-23)
 
@@ -492,7 +506,7 @@ help read — change it there. Context (`EditorApp.padContext()`): song editor
 | R3 / L3 | zoom in / out (a step; held, keeps going) | centre camera on cursor / reset camera | |
 | Cross | empty: place the chosen type with its floor (Wall held: a hollow box, L2+↑/↓ its storeys; floor only: floor, held a range); entity: select / its menu; Teleport pick (a gate's menu): the gate at the cursor is the partner (`_pickLinkTargetAtCursor`; a wrong cell keeps picking, ○ cancels) | — | — |
 | Square | delete the entity, else the floor tile under the cursor | — (freed) | — |
-| Triangle | ramp / spawn under the cursor (else the selected ramp): a quarter turn CLOCKWISE seen from above, N → E → S → W (`EditorApp.turnAtCursor`, `core/playerView` `FACINGS`; one undo step; the ramp's rise, the way the player looks at the start); else the song editor | play/stop the song (A) | — |
+| Triangle | ramp / spawn under the cursor (else the selected ramp): a quarter turn CLOCKWISE seen from above, N → E → S → W (`EditorApp.turnAtCursor`, `core/playerView` `FACINGS`; one undo step; the ramp's rise, the way the player looks at the start; the keyboard's T); else the song editor | play/stop the song (A) | — |
 | Circle | back (Esc) | | |
 | L1 / R1 | palette prev / next (floor only between the ends) | | carry entity down / up a storey (its floor when R2 is let go) |
 | L2 + R2 + d-pad ↑/↓ | carry entity a storey | | |

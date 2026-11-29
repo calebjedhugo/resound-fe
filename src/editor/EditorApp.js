@@ -46,6 +46,7 @@ import PlayPreview from 'editor/play/PlayPreview';
 import { ELEVATION_HEIGHT, WORLD_SCALE } from 'core/constants';
 import InputDevice from 'core/InputDevice';
 import { nextFacing } from 'core/playerView';
+import { rampHighCell } from 'core/rampGeometry';
 import EditorGamepad from 'editor/input/EditorGamepad';
 import PadFocus from 'editor/input/PadFocus';
 import PadLegend from 'editor/ui/PadLegend';
@@ -364,6 +365,19 @@ export default class EditorApp {
     container.appendChild(this._toastEl);
   }
 
+  /** The HUD's word on what T / △ would turn at the cursor ('' if nothing). */
+  _turnHint(cell, storey) {
+    const spawn = this.undoManager.getPlayerSpawn();
+    if (spawn && spawn.x === cell.x && spawn.y === storey && spawn.z === cell.z) {
+      return ` · spawn faces ${spawn.facing || 'north'} (T / △ turns it)`;
+    }
+    const ramp = this.undoManager
+      .getEntitiesAt(cell.x, storey, cell.z)
+      .find((e) => e.type === 'ramp');
+    if (!ramp) return '';
+    return ` · ramp rises ${(ramp.data && ramp.data.direction) || 'north'} (T / △ turns it)`;
+  }
+
   _updateHud() {
     if (!this._hudEl) return;
     const grid = this.editorScene.getHoveredGrid();
@@ -377,7 +391,10 @@ export default class EditorApp {
         : ' · no floor (✕ / Enter builds it)';
     }
     const cutText = this.cutaway ? ` · ${this.cutaway.label}` : '';
-    const cellText = grid ? `Cell (${grid.x}, ${grid.z}) · E${storey}${cutText}${bareText}` : '';
+    const turnText = grid ? this._turnHint(grid, storey) : '';
+    const cellText = grid
+      ? `Cell (${grid.x}, ${grid.z}) · E${storey}${cutText}${bareText}${turnText}`
+      : '';
     const toolText = tool
       ? `Placing ${tool} — Enter (or ✕) places it at the cursor; Esc cancels`
       : '';
@@ -2186,14 +2203,49 @@ export default class EditorApp {
   /** Letter key: place an entity of `type` at the cursor cell (refuse if full). */
   _placeAtCursor(type) {
     const cell = this.editorScene.getHoveredGrid();
-    const elevation = this.editorScene.activeElevation;
+    // A ramp where another's top arrives continues it (_rampChainAt)
+    const chain = type === 'ramp' ? this._rampChainAt(cell) : null;
+    const elevation = chain ? chain.y : this.editorScene.activeElevation;
     if (this._isCellOccupied(cell.x, elevation, cell.z, type)) {
       this._showToast('That cell is already occupied');
       return;
     }
-    const id = this.entityPlacer.placeEntity(type, cell.x, cell.z, elevation);
+    const id = chain
+      ? this.entityPlacer.placeEntity(type, cell.x, cell.z, elevation, {
+          direction: chain.direction,
+        })
+      : this.entityPlacer.placeEntity(type, cell.x, cell.z, elevation);
     if (id !== null) this.selectionManager.select(id); // player spawn returns null
-    // No toast: the placed entity is visible.
+    if (chain && elevation !== this.editorScene.activeElevation) {
+      // The cursor goes up with it, so the next R a cell on climbs again
+      this.elevationSelector.syncTo(elevation);
+      this._requestFrame();
+      this._showToast(`The ramp continues the one below it: storey ${elevation}`, 'success');
+    }
+    // Else no toast: the placed entity is visible.
+  }
+
+  /**
+   * A ramp chain (asked for 2026-11-28: "Two consecutive ramps don't
+   * continue elevating the player. That should work."): placing a ramp on
+   * the cell a ramp's high end leads onto, with the active storey that
+   * ramp's (its foot) or the one it rises to (its top), puts the new ramp
+   * ON that top: a storey up, rising the same way (T turns it after, for a
+   * corner). Anywhere else a ramp goes on the active storey, rising north.
+   * @param {{x: number, z: number}} cell
+   * @returns {?{y: number, direction: string}} null: not a chain
+   */
+  _rampChainAt(cell) {
+    const storey = this.editorScene.activeElevation;
+    for (const ramp of this.undoManager.getEntities()) {
+      if (ramp.type !== 'ramp' || (ramp.y !== storey && ramp.y + 1 !== storey)) continue;
+      const direction = (ramp.data && ramp.data.direction) || 'north';
+      const top = rampHighCell({ x: ramp.x, z: ramp.z, direction });
+      if (top.x === cell.x && top.z === cell.z && ramp.y + 1 <= MAX_STOREY) {
+        return { y: ramp.y + 1, direction };
+      }
+    }
+    return null;
   }
 
   /**
@@ -2389,6 +2441,15 @@ export default class EditorApp {
         case 'A':
           e.preventDefault();
           this._auditionAtCursor();
+          return;
+        case 't':
+        case 'T':
+          // Turn the ramp / spawn under the cursor (else the selected ramp):
+          // Triangle's turn, without its song-editor fallback
+          e.preventDefault();
+          if (!this.turnAtCursor()) {
+            this._showToast('Put the cursor on a ramp or the spawn to turn it (T)');
+          }
           return;
         default:
           break;

@@ -1174,6 +1174,109 @@ describe('EditorApp wiring', () => {
     });
   });
 
+  // Ramp chains (the designer, 2026-11-28: "Two consecutive ramps don't
+  // continue elevating the player. That should work.") and T, the
+  // keyboard's turn ("t can turn the ramps, that's fine.")
+  describe('ramps: chains and the T turn', () => {
+    const key = (k, opts = {}) =>
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...opts })
+      );
+    const cursorOn = (x, z) => app.editorScene.getHoveredGrid.mockReturnValue({ x, z });
+    // The placer is a stand-in: let it put the entity in the model
+    const placeForReal = () =>
+      app.entityPlacer.placeEntity.mockImplementation((type, x, z, y, data = {}) =>
+        app.undoManager.addEntity(type, x, y, z, { direction: 'north', ...data })
+      );
+
+    it("R on the cell past a ramp's top puts the next ramp on that top, a storey up", () => {
+      placeForReal();
+      cursorOn(7, 7);
+      key('r'); // storey 0, rising north
+      cursorOn(7, 6); // the cell its top leads onto
+      key('r');
+      expect(app.entityPlacer.placeEntity).toHaveBeenLastCalledWith('ramp', 7, 6, 1, {
+        direction: 'north',
+      });
+      // The cursor went up with it: one more R a cell on climbs again
+      expect(app.editorScene.activeElevation).toBe(1);
+      cursorOn(7, 5);
+      key('r');
+      expect(app.entityPlacer.placeEntity).toHaveBeenLastCalledWith('ramp', 7, 5, 2, {
+        direction: 'north',
+      });
+      expect(app.editorScene.activeElevation).toBe(2);
+      const ramps = app.undoManager.getEntities().filter((e) => e.type === 'ramp');
+      expect(ramps.map((r) => [r.x, r.y, r.z])).toEqual([
+        [7, 0, 7],
+        [7, 1, 6],
+        [7, 2, 5],
+      ]);
+
+      // Anywhere else a ramp goes on the active storey, as before
+      cursorOn(9, 9);
+      key('r');
+      expect(app.entityPlacer.placeEntity).toHaveBeenLastCalledWith('ramp', 9, 9, 2);
+      expect(app.editorScene.activeElevation).toBe(2);
+    });
+
+    it('a chain follows the ramp below it round a turn, and T turns the new one (a corner)', () => {
+      placeForReal();
+      app.undoManager.addEntity('ramp', 7, 0, 7, { direction: 'east' });
+      cursorOn(8, 7); // east of it: its top
+      key('r');
+      expect(app.entityPlacer.placeEntity).toHaveBeenLastCalledWith('ramp', 8, 7, 1, {
+        direction: 'east',
+      });
+      key('t'); // the cursor is on it, storey 1
+      const top = app.undoManager.getEntitiesAt(8, 1, 7)[0];
+      expect(top.data.direction).toBe('south');
+    });
+
+    it('T turns the ramp under the cursor a quarter clockwise, one undo step a turn', () => {
+      const id = app.undoManager.addEntity('ramp', 7, 0, 7, { direction: 'north' });
+      const direction = () => app.undoManager.getEntity(id).data.direction;
+      key('t');
+      expect(direction()).toBe('east');
+      key('T');
+      expect(direction()).toBe('south');
+      expect(document.querySelector('.viewport-toast').textContent).toMatch(/rises to the south/);
+      app._undo();
+      expect(direction()).toBe('east');
+
+      // Typed into a text field, T turns nothing
+      const input = document.createElement('input');
+      document.body.appendChild(input);
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true }));
+      expect(direction()).toBe('east');
+    });
+
+    it('T turns the spawn, else the selected ramp; never the song editor', () => {
+      app.undoManager.setPlayerSpawn(7, 0, 7);
+      key('t');
+      expect(app.undoManager.getPlayerSpawn().facing).toBe('east');
+
+      const ramp = app.undoManager.addEntity('ramp', 2, 0, 2, { direction: 'west' });
+      const creature = app.undoManager.addEntity('creature', 3, 0, 3, {
+        song: [{ pitch: 'C4', length: '1/4' }],
+      });
+      app.selectionManager.select(ramp);
+      cursorOn(5, 5); // nothing here: the selected ramp turns
+      key('t');
+      expect(app.undoManager.getEntity(ramp).data.direction).toBe('north');
+
+      cursorOn(3, 3); // a creature: nothing turns, no song editor opens
+      key('t');
+      expect(app.songEditorModal && app.songEditorModal.isOpen).toBeFalsy();
+      expect(app.undoManager.getEntity(creature).data.song).toHaveLength(1);
+    });
+
+    it('the keyboard help lists T', () => {
+      const help = document.body.textContent;
+      expect(help).toMatch(/Turn the ramp \/ spawn under the cursor/);
+    });
+  });
+
   // Wall chosen: ✕ / Enter held draws a box — moved for its footprint,
   // Option/L2 + ↑/↓ for its storeys — and letting go builds its OUTLINE at
   // every storey (a hollow container), one undo step
