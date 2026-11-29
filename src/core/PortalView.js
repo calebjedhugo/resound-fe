@@ -292,11 +292,11 @@ class PortalView {
     this._mappedMid = { x: (br.x + tl.x) / 2, y: (br.y + tl.y) / 2, z: (br.z + tl.z) / 2 };
 
     // Clip ONE CELL behind the window plane, so the partner's OWN doorway
-    // cell paints into the view: its floor, the walls framing it, and its
-    // notation. Clipping exactly at the window left the whole arrival cell
-    // unpainted — a black wedge on the floor at every threshold and bare
-    // walls at grazing angles (the round-4 "giveaway glitch"), and the
-    // arrival staff popped in only on entry. Content deeper on the eye side
+    // cell paints into the view: its floor and the walls framing it (its
+    // staff is hidden per pass: see render). Clipping exactly at the window
+    // left the whole arrival cell unpainted — a black wedge on the floor at
+    // every threshold and bare walls at grazing angles (the round-4
+    // "giveaway glitch"). Content deeper on the eye side
     // still clips: the room flanking the viewer's own door must not paint
     // into the panel (double world; a clip through the middle of the room
     // once sliced a creature standing near the door in half).
@@ -326,7 +326,7 @@ class PortalView {
 
     // Walls on the EYE side of the window plane paint their outside faces
     // into the doorway (the clip deliberately overreaches one cell so the
-    // arrival cell's interior — its floor, ITS JAMB WALLS, its staff —
+    // arrival cell's interior — its floor, ITS JAMB WALLS —
     // paints). So each pass hides them (portalMath.wallHiddenBy: a full
     // cell or more behind the window always; a flush jamb only while the
     // eye stands laterally beyond it), applied per instance by the area's
@@ -398,8 +398,7 @@ class PortalView {
     // A pass's region, and the pieces of its scene it hid (_hideUndrawable)
     this._cullPlanes = new Float64Array(PASS_PLANES * 4);
     this._hiddenPieces = [];
-    // What a pass hid or turned for its scene, put back after it (render)
-    this._turnedNotation = [];
+    // What a pass hid for its scene, put back after it (render)
     this._hiddenSurfaces = [];
     // The last eyes inView and footprint answered for
     this._inViewMemo = new EyeMemo();
@@ -731,12 +730,17 @@ class PortalView {
     );
 
     // Hide the partner gate's BOX for just this pass (this same door seen
-    // from the other side — it would fill the whole view) while its
-    // NOTATION stays: the arrival staff is visible through the doorway
-    // before the player ever steps in (designer's round-4 request), so
-    // nothing pops in on entry. Only front-facing staff planes paint
-    // (DoubleSide would show the far plane's mirrored back through the
-    // doorway). The PARTNER's portal surfaces hide too: they sit right at
+    // from the other side — it would fill the whole view), and its STAFF:
+    // the mapping lays the partner's box exactly over this gate's, so every
+    // staff plane of the partner a pass could paint (the front-facing ones,
+    // in the one-cell overreach) lands squarely on one of this gate's own,
+    // which the main view draws in front of the panel anyway. With equal
+    // songs that copy was invisible; with any difference — a pair whose
+    // songs drifted (the editor leaves a partner's song alone when one face
+    // is edited), another area's meter or key — it painted a second staff
+    // through the door the moment its views appeared (a gate beginning to
+    // be solved: "the staff goes double", william-test gate-11).
+    // The PARTNER's portal surfaces hide too: they sit right at
     // the mapped eye (this same door from the other side) and would smear
     // stale full-view textures across the pass. Every OTHER portal surface
     // — this gate's included — stays visible showing last frame's buffer:
@@ -746,21 +750,11 @@ class PortalView {
     const partnerMesh = this._partnerGate.mesh;
     const partnerMaterialWasVisible = partnerMesh ? partnerMesh.material.visible : true;
     if (partnerMesh) partnerMesh.material.visible = false;
-    const frontOnlyNotation = this._turnedNotation;
-    frontOnlyNotation.length = 0;
-    if (partnerMesh) {
-      for (const child of partnerMesh.children) {
-        if (child._isNotationMesh && child.material && child.material.side === THREE.DoubleSide) {
-          child.material.side = THREE.FrontSide;
-          frontOnlyNotation.push(child);
-        }
-      }
-    }
     const hiddenSurfaces = this._hiddenSurfaces;
     hiddenSurfaces.length = 0;
     if (partnerMesh && partnerMesh !== this.gate.mesh) {
       for (const child of partnerMesh.children) {
-        if (child._isPortalSurface && child.visible) {
+        if ((child._isPortalSurface || child._isNotationMesh) && child.visible) {
           child.visible = false;
           hiddenSurfaces.push(child);
         }
@@ -830,7 +824,6 @@ class PortalView {
     for (const object of undrawable) object.visible = true;
     for (const child of hiddenSurfaces) child.visible = true;
     if (area) area.hideWalls(null, null);
-    for (const child of frontOnlyNotation) child.material.side = THREE.DoubleSide;
     if (partnerMesh) partnerMesh.material.visible = partnerMaterialWasVisible;
 
     // Swap: the freshly written buffer becomes what the surface shows (in

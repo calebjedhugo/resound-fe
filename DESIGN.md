@@ -1107,12 +1107,13 @@ rulings, in the designer's words where it matters:
   at the viewer), so an entering camera commits ~2.7 units before it could
   ever touch the view surface — the threshold has no dead frame. The view
   pass clips ONE CELL behind the window plane (round-4 fix): the partner's
-  own doorway cell — floor, frame walls, and its NOTATION (front-facing
-  planes only) — paints into the view, so the floor flows continuously
-  through an open door and the arrival staff is visible BEFORE stepping in
-  (nothing pops in on entry). Deeper near-side content still clips (double
-  world / sliced-creature hazard). During a pass the partner's BOX and
-  every portal surface of BOTH ends hide (a same-area pair painting its own
+  own doorway cell — floor, frame walls — paints into the view, so the
+  floor flows continuously through an open door. Deeper near-side content
+  still clips (double world / sliced-creature hazard). During a pass the
+  partner's BOX, its STAFF (2026-11-28: the mapping lays it exactly over
+  this gate's own, so it only ever doubled the staff — a second, different
+  one whenever the pair's songs drifted, "the staff goes double" as a door
+  began to be solved) and every portal surface of BOTH ends hide (a same-area pair painting its own
   stale textures was round 4's hall-of-mirrors "display got weird"), AND the
   neighbor's OUTER-SHELL wall one cell BEHIND the arrival cell hides too
   (2026-07-12). The clip reaches a hair past the arrival floor's far edge to
