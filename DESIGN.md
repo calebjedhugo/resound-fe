@@ -468,15 +468,41 @@ automated playtesters can observe them.)
   carries it along the player's motion at the walking pace, just enough to
   stay in touch (one met at a glance is nudged only as far as the glance
   needs; one beside or behind the body is not pushed). The pushed creature
-  obeys its own collision rules — walls, closed gates, cliffs, fountains,
-  other creatures (no chain pushes), sliding along a surface it meets at a
-  slant — plus one: **an OPEN gate (plain or door) is a wall to it**; one
-  already standing in a doorway can be pushed out, never deeper. When it
+  obeys its own collision rules — walls, gates (open or closed: below),
+  cliffs, fountains, sliding along a surface it meets at a slant. When it
   can't move, the player is blocked (or slides along it) as before. Walking
   at a slant along a wall pushes along the wall, the player's own slide.
+  - **Chain pushes** (ruled 2026-11-28 — "A creature being pushed by the
+    player should be able to push another creature."; `CreaturePush`
+    `pushAhead`): a pushed creature pushes the ones in its way the same
+    way the player pushes it (along the player's motion, just enough to
+    stay in touch), and they the next, down the chain. The chain moves
+    only as far as its front can: a front against a wall, a gate, a cliff
+    or a fountain stops the whole chain and the player (each slides where
+    it can, as a single push does). Stepped like any push: no tunnelling.
+    A creature the pole holds does not give way, so it blocks the chain.
+    Decisions: two side by side in front of a pushed one are both pushed
+    (straight along the motion, staying side by side); one only grazed
+    is nudged as far as the graze needs, one beside or behind is not
+    pushed; a creature drifting on a song is pushed all the same (its
+    velocity untouched; drifting toward the pusher it parks against it).
+  - **No creature ever moves into a gate** (ruled 2026-11-28 — "Let's not
+    allow creatures to wander into gates on their own either.";
+    `CollisionDetector.enteringGate`): by drift (consonance/dissonance),
+    push or chain, every gate is a wall to a creature — open or closed,
+    plain or door (both faces of a linked door, a one-way door's
+    always-open face), and the deployed waystone gate (the player still
+    walks into it). One already in a gate's box — a level that starts it
+    there, a waystone gate deployed on it — may leave, never go deeper
+    (measured by how far its body reaches into the box; sliding at the
+    same depth is allowed). Since creatures never enter gates, a gate
+    closing on one no longer wedges it (a closed gate lets an occupant out
+    too). Consequences: no creature crosses from one side of a gate to the
+    other any more (in `awakening`, `first-species-counterpoint` and
+    `william-test` creatures could once drift through an open gate into
+    the next room), and the pole can't release a creature onto a deployed
+    waystone gate.
   Decisions made in building it (open for the designer):
-  - Only the PUSH treats open gates as walls: a creature's own drift (a
-    song's pull/push) still carries it into an open gate as before.
   - A push is positional, not a shove: it leaves the creature's velocity
     alone, so a song moving it at the same time keeps moving it (a pull
     toward the player still parks it against the body).
