@@ -12,7 +12,7 @@ import WorldMemory from 'core/WorldMemory';
 import ElevationGrid from 'core/ElevationGrid';
 import { tileCellsOf } from 'core/floorTiles';
 import runInIdleSlices from 'core/idleSlices';
-import { spawnEye } from 'core/playerView';
+import { spawnEye, spawnYaw, START_PITCH } from 'core/playerView';
 import NotationDisplay from 'ui/NotationDisplay';
 import { syncCameraToPlayer } from 'resoundModules/playerControls/motion/motion';
 
@@ -339,6 +339,10 @@ class PuzzleLoader {
     // The eye at the spawn (core/playerView: the editor's Play glides onto it)
     gameState.player.position = spawnEye(puzzleData.playerStart);
     gameState.player.elevation = puzzleData.playerStart.y;
+    // Looking the way the spawn faces, level
+    if (gameState.camera) {
+      gameState.camera.viewCenter = [spawnYaw(puzzleData.playerStart), START_PITCH];
+    }
     syncCameraToPlayer(gameState.player.position);
   }
 

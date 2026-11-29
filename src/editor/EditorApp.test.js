@@ -319,6 +319,19 @@ describe('EditorApp wiring', () => {
     });
   });
 
+  it('a validation issue clicked shows its entity: its storey, the cursor on it, selected', () => {
+    const ramp = app.undoManager.addEntity('ramp', 4, 3, 6, { direction: 'north' });
+    app.validationPanel.refresh();
+    const issue = [...document.querySelectorAll('.validation-clickable')].find((el) =>
+      el.textContent.includes(`id=${ramp}`)
+    );
+
+    issue.click();
+    expect(app.selectionManager.selectedId).toBe(ramp);
+    expect(app.elevationSelector.value).toBe(3);
+    expect(app.editorScene.setCursor).toHaveBeenLastCalledWith({ x: 4, z: 6 });
+  });
+
   describe('PropertyPanel onEditSong callback', () => {
     it('opens the song editor modal when Edit Song button is clicked', () => {
       const id = app.undoManager.addEntity('fountain', 5, 0, 3, { song: [] });
@@ -2009,6 +2022,37 @@ describe('EditorApp wiring', () => {
       expect(toolbarGame.textContent).toBe('Game');
     });
 
+    it('Triangle turns the ramp under the cursor a quarter clockwise, one undo step a turn', () => {
+      // The cursor is on (7, 7), storey 0
+      const id = app.undoManager.addEntity('ramp', 7, 0, 7, { direction: 'north' });
+      const direction = () => app.undoManager.getEntity(id).data.direction;
+      const turns = [];
+      for (let i = 0; i < 4; i += 1) {
+        tap('triangle');
+        turns.push(direction());
+      }
+      expect(turns).toEqual(['east', 'south', 'west', 'north']);
+      expect(app.padContext()).toBe('viewport'); // no song editor
+      expect(document.querySelector('.viewport-toast').textContent).toMatch(/rises to the north/);
+
+      app._undo();
+      expect(direction()).toBe('west');
+      app._undo();
+      expect(direction()).toBe('south');
+    });
+
+    it('Triangle turns the spawn: the way the player looks at the start, saved and undoable', () => {
+      app.undoManager.setPlayerSpawn(7, 0, 7);
+      tap('triangle');
+      expect(app.undoManager.getPlayerSpawn()).toEqual({ x: 7, y: 0, z: 7, facing: 'east' });
+      tap('triangle');
+      expect(app.undoManager.getPlayerSpawn().facing).toBe('south');
+      expect(app.padContext()).toBe('viewport');
+
+      app._undo();
+      expect(app.undoManager.getPlayerSpawn().facing).toBe('east');
+    });
+
     it('Triangle opens the song under the cursor; there the pad writes notes, and Circle closes it', () => {
       const id = app.undoManager.addEntity('creature', 7, 0, 7, {
         song: [{ pitch: 'C4', length: '1/4' }],
@@ -2466,6 +2510,48 @@ describe('EditorApp writes each edit to its own puzzle', () => {
       expect(toast()).toMatch(/player spawn/);
     });
 
+    it("won't play a level with an entity the game can't build: that entity is shown — its storey, the cursor on it, selected — and how many there are", async () => {
+      await openEditorOn('a');
+      app.undoManager.setPlayerSpawn(2, 0, 3);
+      const song = [{ pitch: 'C4', length: '1/4' }];
+      app.undoManager.addEntity('creature', 1, 0, 1, { song });
+      // A grand staff's voices are a song (the game builds that gate)
+      app.undoManager.addEntity('gate', 2, 0, 1, { song: { voices: [{ id: 0, notes: song }] } });
+      const gate = app.undoManager.addEntity('gate', 4, 2, 5, { song: [] });
+      app.undoManager.addEntity('creature', 6, 0, 6, { song: [] });
+
+      expect(await app.play()).toBe(false);
+      expect(document.querySelector('iframe')).toBeNull();
+      expect(app.selectionManager.selectedId).toBe(gate);
+      expect(app.editorScene.activeElevation).toBe(2);
+      expect(app.elevationSelector.value).toBe(2);
+      expect(app.editorScene.setCursor).toHaveBeenLastCalledWith({ x: 4, z: 5 });
+      expect(document.querySelector('#property-panel').textContent).toMatch(/gate/i);
+      expect(toast()).toMatch(/This gate has no song yet.*\(1 of 2 problems\)/);
+    });
+
+    it('one such entity: just its message', async () => {
+      await openEditorOn('a');
+      app.undoManager.setPlayerSpawn(2, 0, 3);
+      const creature = app.undoManager.addEntity('creature', 6, 0, 6, { song: [] });
+
+      expect(await app.play()).toBe(false);
+      expect(app.selectionManager.selectedId).toBe(creature);
+      expect(toast()).toBe("This creature has no song yet, so the game can't start the level");
+    });
+
+    it('glides to the eye looking the way the spawn faces', async () => {
+      // Turned west, then moved to (2, 3) by startPlay: it keeps its facing
+      await startPlay(async () => app.undoManager.setPlayerSpawn(0, 0, 0, 'west'));
+      expect(disk.a.playerStart).toEqual({ x: 2, y: 0, z: 3, facing: 'west' });
+      fromGame({ type: 'resound:preview-waiting' });
+      runFrames(1100);
+      // Turned a quarter left about the up axis
+      const q = cameraAt().quaternion;
+      expect(q.y).toBeCloseTo(Math.SQRT1_2);
+      expect(q.w).toBeCloseTo(Math.SQRT1_2);
+    });
+
     it("the camera glides down to the player's eye at the spawn, with the game's heading and lens", async () => {
       const { home } = await startPlay();
       fromGame({ type: 'resound:preview-waiting' });
@@ -2700,7 +2786,10 @@ describe('EditorApp writes each edit to its own puzzle', () => {
       Object.defineProperty(navigator, 'getGamepads', { value: () => [pad], configurable: true });
       try {
         await startPlay(async () => {
-          id = app.undoManager.addEntity('creature', 5, 0, 5, { song: [] });
+          // (with a song: the game can't build a creature without one)
+          id = app.undoManager.addEntity('creature', 5, 0, 5, {
+            song: [{ pitch: 'C4', length: '1/4' }],
+          });
           app.selectionManager.select(id);
           app.setLook('schematic');
           await jest.advanceTimersByTimeAsync(600);

@@ -298,6 +298,11 @@ edits show up in the game on a manual reload.
   walls read as one solid; the schematic wall boxes fill their cells.
 - The validator errors on an entity or spawn with no tile under it, warns
   on a ramp whose high end leads onto no tile.
+- **The spawn faces a way** (`playerStart.facing`, schema; north = the
+  default, not written; kept when the spawn moves): the game starts the
+  world looking that way (`PuzzleLoader.placePlayerAtStart`), Play glides
+  onto it. Drawn as a nose on the schematic cone and an arrowhead past the
+  game look's ring. Turned by the pad's Triangle (no key yet).
 
 ## The viewport's look (2026-11-23)
 
@@ -388,8 +393,13 @@ edits show up in the game on a manual reload.
 
 - **Play** (toolbar ▶, **Cmd/Ctrl+Enter**, the controller's Options menu)
   = `EditorApp.play()`: refuses (toast) an unnamed puzzle or one with no
-  player spawn; writes the last edit (`_settleAutoSave`); then
-  `PlayPreview.start`. States: `idle → entering → playing → returning →
+  player spawn; refuses an entity the game can't build
+  (`PuzzleValidator.playBlockers`, the game's constructors' rule: a
+  creature / gate / fountain with no song; a grand staff's voices count) —
+  the FIRST is shown (`EditorApp.showEntity`: its storey, the cursor on it,
+  selected as a click would, the camera gliding to it; a clicked
+  Validation issue does the same) and the toast says "(1 of N problems)";
+  writes the last edit (`_settleAutoSave`); then `PlayPreview.start`. States: `idle → entering → playing → returning →
   idle` (`preview.state`; `landed`, `gameReady` while entering).
 - **Entering**: the editor stands aside (`_standAside`: keys ignored except
   Esc = cancel, `EditorGamepad.stop()`, OrbitControls off, audition and song
@@ -398,8 +408,8 @@ edits show up in the game on a manual reload.
   root and the lights). The sidebar slides left, the pad legend / HUD /
   docked song editor fade, and the camera glides (`GLIDE_MS` 1 s, eased,
   across then down: `play/glide.js`) to the eye at the spawn with the
-  game's lens: `core/playerView` (`spawnEye`, `viewQuaternion`, `START_YAW/
-  PITCH`) and `EYE_HEIGHT` / `VIEW_FOV/NEAR/FAR` in `core/constants` — the
+  game's lens, looking the way the spawn faces: `core/playerView`
+  (`spawnEye`, `spawnYaw`, `viewQuaternion`, `START_PITCH`) and `EYE_HEIGHT` / `VIEW_FOV/NEAR/FAR` in `core/constants` — the
   same numbers the game reads. Editor coordinates = game + `GAME_OFFSET`
   (half a cell, `viewport/gridUtils`). **The canvas covers the window for
   the whole preview** (`.play-canvas`, sized once) and the camera's
@@ -460,7 +470,7 @@ help read — change it there. Context (`EditorApp.padContext()`): song editor
 | R3 / L3 | zoom in / out (a step; held, keeps going) | centre camera on cursor / reset camera | |
 | Cross | empty: place the chosen type with its floor (Wall held: a hollow box, L2+↑/↓ its storeys; floor only: floor, held a range); entity: select / its menu; Teleport pick (a gate's menu): the gate at the cursor is the partner (`_pickLinkTargetAtCursor`; a wrong cell keeps picking, ○ cancels) | — | — |
 | Square | delete the entity, else the floor tile under the cursor | — (freed) | — |
-| Triangle | song editor | play/stop the song (A) | — |
+| Triangle | ramp / spawn under the cursor (else the selected ramp): a quarter turn CLOCKWISE seen from above, N → E → S → W (`EditorApp.turnAtCursor`, `core/playerView` `FACINGS`; one undo step; the ramp's rise, the way the player looks at the start); else the song editor | play/stop the song (A) | — |
 | Circle | back (Esc) | | |
 | L1 / R1 | palette prev / next (floor only between the ends) | | carry entity down / up a storey (its floor when R2 is let go) |
 | L2 + R2 + d-pad ↑/↓ | carry entity a storey | | |

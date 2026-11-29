@@ -89,7 +89,7 @@ export const EDITOR_MAPPING = {
       'Empty: place the chosen type with its floor (Wall held: a hollow box; floor only: floor, held a range) · select · menu',
     ],
     ['square', 'Delete the entity under the cursor, else its floor'],
-    ['triangle', "Edit the creature's / gate's song"],
+    ['triangle', 'Ramp / spawn: turn it a quarter (clockwise) · creature / gate: edit its song'],
     ['circle', 'Back: cancel, deselect'],
     ['l1/r1', 'Choose what to place (… floor only between the ends)'],
     ['l2', 'Hold: storeys, undo, song, camera'],
@@ -442,6 +442,7 @@ export default class EditorGamepad {
         if (!l2) app.pressKey('Delete');
         break;
       case 'triangle':
+        // A ramp / the spawn turns, else the song editor (EditorApp)
         if (l2) app.padAudition();
         else app.padSongEditor();
         break;

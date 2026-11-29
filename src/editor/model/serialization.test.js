@@ -76,6 +76,24 @@ const PRE_ELEVATION_JSON = {
 
 describe('Puzzle Serialization', () => {
   describe('round-trip', () => {
+    it("keeps the way the spawn faces (north, the default, isn't written)", () => {
+      const model = new EditorPuzzleModel();
+      model.setPlayerSpawn(2, 0, 3, 'south');
+      const json = serializePuzzle(model);
+      expect(json.playerStart).toEqual({ x: 2, y: 0, z: 3, facing: 'south' });
+      expect(deserializePuzzle(json).getPlayerSpawn()).toEqual({
+        x: 2,
+        y: 0,
+        z: 3,
+        facing: 'south',
+      });
+
+      model.setPlayerSpawn(2, 0, 3, 'north');
+      expect(serializePuzzle(model).playerStart).toEqual({ x: 2, y: 0, z: 3 });
+      const odd = deserializePuzzle({ ...json, playerStart: { x: 1, y: 0, z: 1, facing: 'up' } });
+      expect(odd.getPlayerSpawn()).toEqual({ x: 1, y: 0, z: 1 });
+    });
+
     it('serialize then deserialize produces equivalent model state', () => {
       const original = new EditorPuzzleModel();
       original.setMetadata({

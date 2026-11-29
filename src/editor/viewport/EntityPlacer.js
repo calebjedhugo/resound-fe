@@ -5,6 +5,7 @@ import ENTITY_COLORS from 'editor/viewport/entityColors';
 import { createEntityGeometry, Y_OFFSETS } from 'editor/viewport/entityGeometry';
 import { isValidGateId, nextGateId, usedGateIds } from 'editor/util/gateIds';
 import { addGhostDither, setMaterialGhost } from 'entities/CutawayLook';
+import { spawnYaw } from 'core/playerView';
 
 // Entity types _createMesh knows how to place (player spawn is separate).
 const PLACEABLE_TYPES = ['creature', 'gate', 'fountain', 'wall', 'ramp', 'waystone'];
@@ -202,8 +203,17 @@ export default class EntityPlacer {
     const geo = createEntityGeometry('player');
     const mat = addGhostDither(new THREE.MeshStandardMaterial({ color: ENTITY_COLORS.player }));
     const mesh = new THREE.Mesh(geo, mat);
+    // A nose at its rim, the way the player will look: along the marker's
+    // own +z, which the downward flip turns to north (the material shared,
+    // so the look and the cutaway reach it with the cone)
+    const nose = new THREE.Mesh(
+      new THREE.ConeGeometry(WORLD_SCALE * 0.12, WORLD_SCALE * 0.3, 6),
+      mat
+    );
+    nose.rotation.x = Math.PI / 2;
+    nose.position.set(0, -WORLD_SCALE * 0.2, WORLD_SCALE * 0.38);
+    mesh.add(nose);
     this._placeSpawnMesh(mesh, gridX, gridZ, elevation);
-    mesh.rotation.x = Math.PI; // Point downward
     this._applyDrawn(mesh);
     this._scene.add(mesh);
     this._playerSpawnMesh = mesh;
@@ -217,6 +227,13 @@ export default class EntityPlacer {
       elevation * ELEVATION_HEIGHT + WORLD_SCALE * Y_OFFSETS.player,
       world.z
     );
+    // Pointing down, turned (about the up axis, after the flip) the way
+    // the spawn faces
+    /* eslint-disable no-param-reassign */
+    mesh.rotation.order = 'YXZ';
+    mesh.rotation.x = Math.PI;
+    mesh.rotation.y = spawnYaw(this._undoManager.getPlayerSpawn());
+    /* eslint-enable no-param-reassign */
   }
 
   _createMesh(id, type, gridX, gridZ, elevation, data) {
@@ -328,6 +345,7 @@ export default class EntityPlacer {
 
   _disposeMesh(mesh) {
     this._scene.remove(mesh);
+    for (const child of mesh.children || []) child.geometry.dispose(); // the spawn's nose
     mesh.geometry.dispose();
     mesh.material.dispose();
   }

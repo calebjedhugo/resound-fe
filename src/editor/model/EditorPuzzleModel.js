@@ -45,8 +45,14 @@ export default class EditorPuzzleModel {
 
   // -- Player Spawn --
 
-  setPlayerSpawn(x, y, z) {
+  /**
+   * Put the spawn at (x, y, z), facing `facing` (core/playerView FACINGS).
+   * Moved without one, it keeps the way it faced. North, the default, is
+   * not stored (a spawn reads `{x, y, z}` until it is turned).
+   */
+  setPlayerSpawn(x, y, z, facing = this._playerSpawn ? this._playerSpawn.facing : undefined) {
     this._playerSpawn = { x, y, z };
+    if (facing && facing !== 'north') this._playerSpawn.facing = facing;
   }
 
   clearPlayerSpawn() {

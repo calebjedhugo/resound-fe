@@ -17,6 +17,29 @@ import { WORLD_SCALE, ELEVATION_HEIGHT, EYE_HEIGHT } from 'core/constants';
 export const START_YAW = 0;
 export const START_PITCH = 0;
 
+// The ways a spawn can face (`playerStart.facing`, default north), in a
+// quarter turn CLOCKWISE seen from above each — the editor's Triangle turns
+// a ramp or the spawn through them in this order
+export const FACINGS = ['north', 'east', 'south', 'west'];
+const FACING_YAW = { north: 0, east: -Math.PI / 2, south: Math.PI, west: Math.PI / 2 };
+
+/**
+ * The yaw a world starts with at a spawn: the way it faces (north when it
+ * says none).
+ * @param {{facing?: string}} [playerStart]
+ * @returns {number} radians, 0 = north, positive turns left
+ */
+export function spawnYaw(playerStart) {
+  const yaw = playerStart && FACING_YAW[playerStart.facing];
+  return yaw === undefined ? START_YAW : yaw;
+}
+
+/** The facing a quarter turn clockwise (seen from above) from `facing`. */
+export function nextFacing(facing) {
+  const at = FACINGS.indexOf(facing);
+  return FACINGS[(Math.max(0, at) + 1) % FACINGS.length];
+}
+
 /**
  * The eye at a puzzle's player spawn, in game coordinates.
  * @param {{x: number, y: number, z: number}} playerStart - grid cell + storey

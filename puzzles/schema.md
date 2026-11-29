@@ -28,7 +28,9 @@ This document defines the structure for Resound puzzle files.
   "playerStart": {                   // Player starting position (grid coordinates)
     "x": number,                     // Grid X
     "y": number,                     // Elevation level (integer, 0 = ground)
-    "z": number                      // Grid Z
+    "z": number,                     // Grid Z
+    "facing": "string"               // Optional: the way the player looks at the start —
+                                     // "north" (default, omitted), "east", "south", "west"
   },
   "tiles": [                         // The level's floor: EXACTLY these cells (see
     {                                //   "Floor tiles"). The editor always writes it.
@@ -185,6 +187,8 @@ All existing puzzles use `y: 0`, which works unchanged. A tile-built level may u
 ### Player Start `y` Field
 
 `playerStart.y` is the starting elevation level. The player's initial eye-height Y becomes `y * ELEVATION_HEIGHT + 1.8`.
+
+`playerStart.facing` is the way the player looks when the level starts (level, no pitch): north = -z (the default when absent), east = +x, south = +z, west = -x (`core/playerView` `spawnYaw`). Only a world entry at the spawn reads it (`PuzzleLoader.placePlayerAtStart`); a door crossing never does.
 
 ### Ramps
 

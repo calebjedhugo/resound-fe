@@ -17,6 +17,7 @@ import EntityToolbar from 'editor/ui/EntityToolbar';
 import PropertyPanel from 'editor/ui/PropertyPanel';
 import MetadataPanel from 'editor/ui/MetadataPanel';
 import ValidationPanel from 'editor/ui/ValidationPanel';
+import { playBlockers } from 'editor/model/PuzzleValidator';
 import PuzzlePicker from 'editor/ui/PuzzlePicker';
 import WorldOverview from 'editor/ui/WorldOverview';
 import EditorToolbar from 'editor/ui/EditorToolbar';
@@ -44,6 +45,7 @@ import { editorRequest } from 'core/playLink';
 import PlayPreview from 'editor/play/PlayPreview';
 import { ELEVATION_HEIGHT, WORLD_SCALE } from 'core/constants';
 import InputDevice from 'core/InputDevice';
+import { nextFacing } from 'core/playerView';
 import EditorGamepad from 'editor/input/EditorGamepad';
 import PadFocus from 'editor/input/PadFocus';
 import PadLegend from 'editor/ui/PadLegend';
@@ -195,7 +197,7 @@ export default class EditorApp {
       document.getElementById('validation-panel'),
       this.undoManager,
       (entityId) => {
-        if (entityId) this.selectionManager.select(entityId);
+        if (entityId) this.showEntity(entityId);
       },
       (entityId) => this.openSongEditor(entityId)
     );
@@ -897,8 +899,13 @@ export default class EditorApp {
     this._cancelRange();
   }
 
-  /** Triangle: the song editor for what is under the cursor (else the selection). */
+  /**
+   * Triangle: on a ramp or the spawn (under the cursor, else the selected
+   * ramp) turn it; else the song editor for what is under the cursor (else
+   * the selection).
+   */
   padSongEditor() {
+    if (this.turnAtCursor()) return;
     const atCursor = this._entityIdAtCell(this.editorScene.getHoveredGrid());
     const id = atCursor !== null ? atCursor : this.selectionManager.selectedId;
     const entity = id !== null ? this.undoManager.getEntity(id) : null;
@@ -908,6 +915,55 @@ export default class EditorApp {
     }
     this.selectionManager.select(id);
     this.openSongEditor(id);
+  }
+
+  /**
+   * Turn the spawn or the ramp under the cursor (else the selected ramp) a
+   * quarter turn clockwise seen from above (core/playerView FACINGS): the
+   * way the player looks at the start, the way the ramp rises. One undo
+   * step each, drawn at once.
+   * @returns {boolean} whether something turned
+   */
+  turnAtCursor() {
+    const cell = this.editorScene.getHoveredGrid();
+    const y = this.editorScene.activeElevation;
+    const spawn = this.undoManager.getPlayerSpawn();
+    if (spawn && spawn.x === cell.x && spawn.y === y && spawn.z === cell.z) {
+      const facing = nextFacing(spawn.facing || 'north');
+      this.undoManager.setPlayerSpawn(spawn.x, spawn.y, spawn.z, facing);
+      this.entityPlacer.rebuildFromModel(); // the schematic marker turns
+      this._showToast(`The player starts facing ${facing}`, 'success');
+      return true;
+    }
+    const isRamp = (id) => id !== null && this.undoManager.getEntity(id)?.type === 'ramp';
+    const atCursor = this._entityIdAtCell(cell);
+    let id = null;
+    if (isRamp(atCursor)) id = atCursor;
+    else if (atCursor === null && isRamp(this.selectionManager.selectedId)) {
+      id = this.selectionManager.selectedId;
+    }
+    if (id === null) return false;
+    const ramp = this.undoManager.getEntity(id);
+    const direction = nextFacing(ramp.data?.direction || 'north');
+    this.undoManager.updateEntity(id, { data: { ...ramp.data, direction } });
+    this.entityPlacer.rebuildFromModel(); // the schematic ramp tilts the new way
+    if (this.selectionManager.selectedId === id) this.propertyPanel.show(id);
+    this._showToast(`The ramp rises to the ${direction}`, 'success');
+    return true;
+  }
+
+  /**
+   * Show the designer an entity: its storey, the cursor on it, selected
+   * (as a click would), the camera gliding to it.
+   * @param {number} entityId
+   */
+  showEntity(entityId) {
+    const entity = this.undoManager.getEntity(entityId);
+    if (!entity) return;
+    if (this.editorScene.activeElevation !== entity.y) this.elevationSelector.syncTo(entity.y);
+    this.editorScene.setCursor({ x: entity.x, z: entity.z });
+    this._selectAndShow(entityId);
+    this.centerCameraOnCursor();
   }
 
   /** L2 + Triangle: hear the song under the cursor (A). */
@@ -1336,6 +1392,15 @@ export default class EditorApp {
     const spawn = this.undoManager.getPlayerSpawn();
     if (!spawn) {
       this._showToast('Place the player spawn first (P) — the game starts you there');
+      return false;
+    }
+    // An entity the game can't build: shown, selected, and said why
+    const blockers = playBlockers(this.undoManager);
+    if (blockers.length > 0) {
+      const [first] = blockers;
+      this.showEntity(first.entityId);
+      const more = blockers.length > 1 ? ` (1 of ${blockers.length} problems)` : '';
+      this._showToast(`${first.message}${more}`);
       return false;
     }
     // The game reads the file: the last edit lands first (a puzzle never

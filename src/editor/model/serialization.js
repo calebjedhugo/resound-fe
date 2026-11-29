@@ -22,6 +22,7 @@ import EditorPuzzleModel from 'editor/model/EditorPuzzleModel';
 import { packTiles, cellsOfRects, legacyCells, legacyPerimeterCells } from 'core/floorTiles';
 import { isValidKeySignature } from 'resound-notation/lib/keySignatures';
 import { GATE_FACINGS, isValidGateId, nextGateId, usedGateIds } from 'editor/util/gateIds';
+import { FACINGS } from 'core/playerView';
 
 /**
  * Serialize an EditorPuzzleModel into a puzzle JSON object.
@@ -53,6 +54,8 @@ export function serializePuzzle(model) {
   json.playerStart = playerSpawn
     ? { x: playerSpawn.x, y: playerSpawn.y, z: playerSpawn.z }
     : { x: 0, y: 0, z: 0 };
+  // The way it faces, when turned from north (the default: not written)
+  if (playerSpawn && playerSpawn.facing) json.playerStart.facing = playerSpawn.facing;
 
   // The built floor, packed into rectangles per storey
   json.tiles = packTiles(model.getTiles());
@@ -180,7 +183,13 @@ export function deserializePuzzle(json) {
 
   // Player spawn
   if (json.playerStart) {
-    model.setPlayerSpawn(json.playerStart.x, json.playerStart.y, json.playerStart.z);
+    const { facing } = json.playerStart;
+    model.setPlayerSpawn(
+      json.playerStart.x,
+      json.playerStart.y,
+      json.playerStart.z,
+      FACINGS.includes(facing) ? facing : undefined
+    );
   }
 
   // The floor: its tiles, or (an older file) its whole grid, raised floors

@@ -43,6 +43,34 @@ const RAMP_UP = {
 };
 
 /**
+ * What stops the game building the level at all: an entity it refuses to
+ * construct (the game's own rule — a creature needs notes, a gate or
+ * fountain notes or a grand staff's voices: entities/Creature, Gate,
+ * Fountain), so Play would only glide in to "Couldn't load". Each names the
+ * entity, in model order, so the editor can show it.
+ * @param {EditorPuzzleModel} model
+ * @returns {{entityId: number, message: string}[]}
+ */
+export function playBlockers(model) {
+  const blockers = [];
+  for (const entity of model.getEntities()) {
+    if (SONG_ENTITY_TYPES.includes(entity.type)) {
+      const { song } = entity.data || {};
+      const notes = Array.isArray(song) && song.length > 0;
+      const voices =
+        entity.type !== 'creature' && song && !Array.isArray(song) && Array.isArray(song.voices);
+      if (!notes && !voices) {
+        blockers.push({
+          entityId: entity.id,
+          message: `This ${entity.type} has no song yet, so the game can't start the level`,
+        });
+      }
+    }
+  }
+  return blockers;
+}
+
+/**
  * Validate a puzzle model.
  * @param {EditorPuzzleModel} model
  * @returns {{ errors: string[], warnings: string[] }}

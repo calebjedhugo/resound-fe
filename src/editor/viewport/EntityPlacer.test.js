@@ -182,6 +182,20 @@ describe('EntityPlacer', () => {
     expect(undoManager.getPlayerSpawn()).toEqual({ x: 4, y: 1, z: 7 });
   });
 
+  it('the spawn marker turns with the way the spawn faces; a move keeps it', () => {
+    placer.placeEntity('player', 4, 7, 1);
+    const marker = () => scene.children.find((m) => m.userData.type === 'player');
+    expect(marker().rotation.y).toBe(0); // north
+
+    undoManager.setPlayerSpawn(4, 1, 7, 'east');
+    placer.rebuildFromModel();
+    expect(marker().rotation.y).toBeCloseTo(-Math.PI / 2); // turned right: east
+
+    placer.placeEntity('player', 5, 7, 1); // moved: still facing east
+    expect(undoManager.getPlayerSpawn()).toEqual({ x: 5, y: 1, z: 7, facing: 'east' });
+    expect(marker().rotation.y).toBeCloseTo(-Math.PI / 2);
+  });
+
   it('applies default data for a freshly placed creature', () => {
     const id = placer.placeEntity('creature', 1, 1, 0);
     const { data } = undoManager.getEntity(id);

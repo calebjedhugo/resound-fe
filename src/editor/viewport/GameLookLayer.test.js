@@ -130,6 +130,29 @@ describe('Drawing the level as the game does', () => {
     expect(drawn().some((n) => n.material === RAMP_MATERIAL)).toBe(false);
   });
 
+  it('a ramp turned is drawn the new way at once', () => {
+    const ramp = undo.addEntity('ramp', 2, 0, 2, { direction: 'north' });
+    layer.sync(undo);
+    const rampMesh = () => drawn().find((n) => n.material === RAMP_MATERIAL);
+    expect(rampMesh().rotation.y).toBe(0);
+
+    undo.updateEntity(ramp, { data: { direction: 'east' } });
+    layer.sync(undo);
+    expect(rampMesh().rotation.y).toBeCloseTo(Math.PI / 2); // the game's own east
+  });
+
+  it('the spawn shows the way the player looks at the start, and turns with it', () => {
+    undo.setPlayerSpawn(1, 0, 1);
+    layer.sync(undo);
+    const spawn = () => drawn().find((n) => n.userData && n.userData.at?.type === 'player');
+    expect(spawn().rotation.y).toBe(0); // north
+    expect(spawn().children.length).toBeGreaterThan(2); // body, ring, arrowhead
+
+    undo.setPlayerSpawn(1, 0, 1, 'west');
+    layer.sync(undo);
+    expect(spawn().rotation.y).toBeCloseTo(Math.PI / 2); // turned left: west
+  });
+
   it('is lively exactly while lightning flashes (else only slow drifts move)', () => {
     layer.sync(undo);
     let flashes = 0;
@@ -348,7 +371,7 @@ describe('The cutaway: ghosts of what is above, and of the walls in front', () =
 
   it("the spawn's marker up above fades with its storey", () => {
     const before = spawnParts().map((n) => n.material.opacity);
-    expect(before).toHaveLength(2);
+    expect(before).toHaveLength(3); // body, ring, the arrowhead of its facing
     look('storey');
     spawnParts().forEach((n, i) => expect(n.material.opacity).toBeLessThan(before[i]));
     look('full');

@@ -34,7 +34,7 @@
  * the view is the game's full window.
  */
 import { VIEW_FOV, VIEW_NEAR, VIEW_FAR } from 'core/constants';
-import { spawnEye, viewQuaternion, START_YAW, START_PITCH } from 'core/playerView';
+import { spawnEye, spawnYaw, viewQuaternion, START_PITCH } from 'core/playerView';
 import {
   playUrl,
   PREVIEW_WAITING,
@@ -129,7 +129,7 @@ export default class PlayPreview {
 
   /**
    * Play `puzzleId` from its spawn (its file is saved already).
-   * @param {{puzzleId: string, playerStart: {x, y, z}}} level
+   * @param {{puzzleId: string, playerStart: {x, y, z, facing?}}} level
    * @returns {boolean} whether it started (not while one is under way)
    */
   start({ puzzleId, playerStart }) {
@@ -141,7 +141,7 @@ export default class PlayPreview {
       target: { x: controls.target.x, y: controls.target.y, z: controls.target.z },
       near: camera.near,
     };
-    const q = viewQuaternion(START_YAW, START_PITCH);
+    const q = viewQuaternion(spawnYaw(playerStart), START_PITCH); // the way it faces
     this._spawn = {
       position: gameToEditor(spawnEye(playerStart)),
       quaternion: q,

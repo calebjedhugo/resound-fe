@@ -181,6 +181,25 @@ describe('PuzzleLoader', () => {
     });
   });
 
+  describe('the start: the player at the spawn, looking the way it faces', () => {
+    afterEach(() => {
+      gameState.camera.viewCenter = [0, 0];
+    });
+
+    it.each([
+      ['north', 0],
+      ['east', -Math.PI / 2],
+      ['south', Math.PI],
+      ['west', Math.PI / 2],
+      [undefined, 0], // no facing: north, as every level before it
+    ])('facing %s: yaw %d, level', (facing, yaw) => {
+      gameState.camera.viewCenter = [1.2, 0.3]; // where a last world left the view
+      PuzzleLoader.placePlayerAtStart({ playerStart: { x: 2, y: 0, z: 3, facing } }, gameState);
+      expect(gameState.camera.viewCenter[0]).toBeCloseTo(yaw);
+      expect(gameState.camera.viewCenter[1]).toBe(0);
+    });
+  });
+
   describe('when player loads a puzzle with walls', () => {
     it('places wall entities in the world at scaled positions', () => {
       // Load puzzle with a wall at grid position (3, 0, 3)

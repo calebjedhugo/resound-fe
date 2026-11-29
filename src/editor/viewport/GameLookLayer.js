@@ -44,6 +44,7 @@ import NotationDisplay from 'ui/NotationDisplay';
 import { addGhostDither, setMaterialGhost } from 'entities/CutawayLook';
 import { createOutlineBox, createOutlineMaterial } from 'editor/viewport/outlineBox';
 import { GAME_OFFSET } from 'editor/viewport/gridUtils';
+import { spawnYaw } from 'core/playerView';
 
 // The editor's cues over the dark look
 const SELECTION_COLOR = 0x7fe8ff;
@@ -415,6 +416,8 @@ export default class GameLookLayer {
         ]);
       case 'fountain':
         return JSON.stringify([at, data.song, metadata.timeSignature, metadata.keySignature]);
+      case 'ramp':
+        return JSON.stringify([at, data.direction || 'north']);
       default:
         return JSON.stringify(at);
     }
@@ -519,7 +522,7 @@ export default class GameLookLayer {
   }
 
   _syncSpawn(spawn) {
-    const key = spawn ? `${spawn.x},${spawn.y},${spawn.z}` : null;
+    const key = spawn ? `${spawn.x},${spawn.y},${spawn.z},${spawn.facing || 'north'}` : null;
     if (key === this._spawnKey) return;
     this._spawnKey = key;
     if (this._spawn) {
@@ -553,6 +556,22 @@ export default class GameLookLayer {
     ring.position.set(0, 0.03, 0);
     ring.userData.opacity = ring.material.opacity;
     group.add(ring);
+    // An arrowhead on the floor past the ring, the way the player looks
+    // (north in the group; the group turns to the spawn's facing)
+    const arrow = new THREE.Mesh(
+      new THREE.ConeGeometry(0.26, 0.42, 3),
+      new THREE.MeshBasicMaterial({
+        color: SPAWN_COLOR,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      })
+    );
+    arrow.rotation.x = -Math.PI / 2; // its tip toward -z
+    arrow.position.set(0, 0.05, -1.02);
+    arrow.userData.opacity = arrow.material.opacity;
+    group.add(arrow);
+    group.rotation.y = spawnYaw(spawn);
     group.userData = { at: { type: 'player', x: spawn.x, y: spawn.y, z: spawn.z }, ghost: false };
     group.position.set(spawn.x * WORLD_SCALE, spawn.y * ELEVATION_HEIGHT, spawn.z * WORLD_SCALE);
     this.root.add(group);
