@@ -19,6 +19,8 @@ npm test           # Jest tests (watch mode)
 npm run test:ci    # Jest tests (single run)
 npm run build      # Production build
 npm run lint       # ESLint (errors fail; must stay clean)
+node scripts/puzzles.mjs list   # the puzzle database (import/export/revisions/restore)
+deploy/publish.sh <entry-id>    # make a puzzle network live (needs dangerouslyDisableSandbox)
 ```
 
 ---
@@ -107,11 +109,26 @@ AudioContexts and two instrument registries.
 
 ## Puzzles
 
-- **Schema:** `puzzles/schema.md`
-- **Files:** `public/puzzles/*.json`
-- **Manifest:** `public/puzzles/manifest.json`
-
-To create a puzzle: add JSON file following schema, then add entry to manifest.
+- **Schema:** `puzzles/schema.md` (each puzzle is ONE JSON document)
+- **IMPORTANT: puzzles live in SQLite, not files** (since 2026-11-29):
+  `data/puzzles.db` (git-ignored; `server/puzzleStore.js`, Node's built-in
+  `node:sqlite`, Node >= 22.13). Tables `puzzles` (manifest order =
+  `position`) and `revisions` (the state BEFORE a save replaced it, one per
+  10 min of editing; always before a delete/import/restore). There is no
+  `public/puzzles/` any more (its committed files: git history before
+  7f549c9)
+- **The dev server serves the old URLs from it** (`server/puzzleServer.js`,
+  mounted in vite.config.js): `GET /puzzles/manifest.json`,
+  `/puzzles/<id>.json` (game code unchanged), `POST`/`DELETE
+  /api/puzzles/<id>`, `/api/puzzles/<id>/revisions[/<rev>[/restore]]`
+- **Every change is backed up to the Pi**: ~2 s after a write (or another
+  process's commit, checked every 5 s), VACUUM INTO + rsync to
+  `chugo@hugopi:~/resound/backups/puzzles.dev.db`; retried every 60 s while
+  failing; status at `GET /api/sync` (the editor's warning banner)
+- **CLI** `node scripts/puzzles.mjs`: `list`, `import <file|dir>...` (a dir
+  in its manifest order), `export <id> [file]`, `revisions <id>`, `restore
+  <id> [revision]` (brings back a deleted puzzle), `bundle <entry> <file>`.
+  To add a puzzle by hand: write its JSON, `import` it (new ids go last)
 
 ---
 
@@ -392,8 +409,9 @@ instead of "fixing" it.
   leave, never go deeper (`enteringGate`, by `gateDepth`)
 - **Level `awakening` is generated** by `puzzles/gen-awakening.js` (has a
   built-in constraint checker: `node puzzles/gen-awakening.js
-  public/puzzles/awakening.json`). Edit the generator + rerun; don't hand-edit
-  `public/puzzles/awakening.json`.
+  /tmp/awakening.json && node scripts/puzzles.mjs import /tmp/awakening.json`;
+  `the-lure` likewise with `gen-lure.js`). Edit the generator + rerun; don't
+  hand-edit the level in the editor.
 - **The POC world (`poc-*`, nine portal-linked areas) was DELETED
   2026-11-25** with its generator `puzzles/gen-poc.js`; new levels replace
   it. Its history lives in DESIGN.md and git (last in 9b81962).
@@ -711,21 +729,41 @@ instead of "fixing" it.
   `EditorApp.openGame` lands the last edit first); the game's main menu and
   pause menu offer "Editor" (to the editor on the level played). Gated on
   `import.meta.env.DEV` in main.js, so the shipped game has neither
-- **Deployment:** **POC build is LIVE at https://resound.calebhugo.com** (the
-  last deploy; with no `poc-*` levels left, `build-poc.mjs` refuses to stage
-  until new levels ship under that prefix or the stage is changed) (Pi
-  static hosting, nginx `127.0.0.1:8100` behind the `calebhugo` Cloudflare
-  Tunnel — same house pattern as the other `*.calebhugo.com` apps). Deploy with
-  `./deploy/deploy.sh`: it builds the game alone (`RESOUND_BUILD=game`),
-  stages a **POC-only** artifact (`deploy/build-poc.mjs` prunes
-  `public/puzzles` to the `poc-*` set + a filtered manifest, precompresses),
-  and uploads with `deploy/upload.sh` (assets first, `index.html` last, the
-  previous deploy's assets kept). Hashed `/assets/` cache immutably (three +
-  each resound package in its own chunk, renamed only when the package or
-  the set of its exports used changes: keep `minifyInternalExports: false`,
-  mangled export names follow import order), the rest revalidates; changing
-  `deploy/nginx-resound.conf` is a by-hand install. See `deploy/README.md`.
-- Puzzle JSON changes require manual refresh (no HMR)
+- **Deployment** (https://resound.calebhugo.com; Pi static hosting, nginx
+  `127.0.0.1:8100` behind the `calebhugo` Cloudflare Tunnel — same house
+  pattern as the other `*.calebhugo.com` apps). TWO independent halves:
+  - **Code**: `./deploy/deploy.sh` builds the game alone
+    (`RESOUND_BUILD=game`), stages it with NO puzzles
+    (`deploy/build-stage.mjs` → `deploy/dist-stage/`, precompressed;
+    index.html loads `/puzzles/preload.js` first), and uploads with
+    `deploy/upload.sh` (assets first, `index.html` last, the previous
+    deploy's assets kept; never touches the webroot's `puzzles/`). Hashed
+    `/assets/` cache immutably (three + each resound package in its own
+    chunk, renamed only when the package or the set of its exports used
+    changes: keep `minifyInternalExports: false`, mangled export names
+    follow import order), the rest revalidates
+  - **Puzzles**: `deploy/publish.sh <entry-id>` makes a NETWORK live: the
+    entry + every puzzle its gate links reach, from the dev DB (refuses a
+    dangling link). On the Pi `deploy/pi/publish.py` (stdlib Python; the Pi
+    has no Node sqlite) replaces `~/resound/resound.db`'s puzzles in one
+    transaction (logged in `publishes`) and renders the webroot's
+    `puzzles/` (levels, manifest entry-first, `preload.js`, `.gz`). No
+    service, no port, no nginx change. `ssh hugopi python3
+    resound/publish.py render` re-renders from the Pi DB
+  - **Live now** (2026-11-29): the OLD game build (July) with the POC
+    network (`poc-*`, entry `poc-threshold`) published through the new
+    pipeline; the POC levels are only in the Pi DB, not the dev DB
+  - **IMPORTANT (sandbox)**: plain `ssh hugopi <cmd>` and `scp` run outside
+    the sandbox; anything else reaching the Pi (`rsync`, `deploy/publish.sh`,
+    `deploy/deploy.sh`) needs `dangerouslyDisableSandbox: true` — only for
+    this repo's own scripts. The dev server's backup runs in the Vite
+    process (started outside the sandbox by the Dock app or
+    `scripts/dev-server.sh`); a Vite started inside a sandbox can't back up
+    and the editor says so
+  - Changing `deploy/nginx-resound.conf` is a by-hand install. See
+    `deploy/README.md`.
+- Puzzle changes (DB writes) show in the game on a manual reload (no HMR;
+  the watcher ignores `data/**`)
 - **The page can boot at 0x0** (a hidden in-app browser pane): view math
   treats a zero screen as no mouse offset, camera/canvas/screen center refit
   on `resize`, and `GameLoop` logs a throwing frame instead of dying (its
@@ -735,4 +773,4 @@ instead of "fixing" it.
 
 ---
 
-*Last Updated: 2026-11-28 — chain pushes (`CreaturePush.pushAhead`); no creature moves into any gate by any means (`CollisionDetector.enteringGate`); earlier the same day — the player pushes creatures, never into an open gate (`core/CreaturePush`, `Creature.push`); 2026-11-23 — the Resound Dev Dock app and ONE shared dev server on 5182 (`scripts/dev-server.sh`, `scripts/dev-app/`); dev builds switch editor ⇄ game from their menus; earlier the same day — the editor's Play runs in the editor's own tab: the camera glides down to the player's eye while the game loads in a same-origin iframe, cross-fades to it, and glides back on Back to Editor (`editor/play/PlayPreview`; the separate game tab, its named-tab reuse and the same-tab undo-history stash are gone); earlier the same day — the editor draws the game's look (GameLookLayer; V toggles the schematic), previewed songs light their creature, Play opens the level in the game (Back to Editor in its pause menu), and the editor plays from a controller (`editor/input/EditorGamepad`); earlier the same day — the designer's pole rulings: the cleanser renamed the WAYSTONE (`cleanser` still loads); R absorbs only a creature in front (40°) and in sight (`core/poleReach`), the reach mark/hint/R on one rule; the world remembers every area's state across pruning (`core/WorldMemory`, was CreatureRegistry); a released creature sings its first note on the press's beat, which replaces clapping (ClapManager, ClapVisual, the C hint, `clapDisplacement` removed); earlier the same day — the pole: R absorbs a creature into the tape, Space releases it (`core/AbsorbManager`, `entities/PoleLook`, the body shader's suck deformation, `core/CreatureRegistry`); recording, tape playback and the waystone's tape wipe retired; earlier the same day — an open door's outline is a soft seam in its view panels (blur + fade into the world, main view only, gone before the emerging side shows), no open shell; the waystone gate's seam leans gold; 2026-11-22 — key hints follow the device in hand (controller glyphs by family: PlayStation, Xbox, Switch, generic; `core/InputDevice`, `core/inputGlyphs`); sound on/off (pause menu entry, P, Share; `core/Sound`, resound-sound's master gain, time runs on); environment look APPROVED; entities in it (`entities/EntityLook`: dark-glass gates with charging electric edges, rippling open gates/doors with the view untouched, slate ramps with chevrons, pale/gold waystone rings), the storm answering a gate being solved in the harmony's colour, no floor grid; earlier the same day — environment look DRAFT (storm-night sky, walls, floor, creature light; `entities/EnvironmentLook`), every wall in one instanced batch with per-instance door-pass hiding, one merged floor mesh per area, staff ink on a pale halo; menus played by keyboard arrows/Enter and the controller (d-pad/left stick, Cross, Circle; `ui/Menu`), world actions only in play; Esc wakes the start gate only into sound; 2026-10-18 — game controller support (`core/Gamepad`: analog sticks, buttons as synthetic keys, a start gate that only wakes into sound); a door's faces all written in its opening frame; door targets at twice their panel's pixels (four times across, eight up at 32-64 px, where a staff's lines are a pixel tall; straight-on warm-ups at half), neighbours handed to the GPU in idle time; each creature's next song built ahead (onset frames build no audio nodes); 2026-10-17 — area-build perf: idle-time neighbor builds, shared staff engravings, per-world puzzle cache, start gate up before loading; survive a 0x0 boot (hidden pane): finite view, resize refit, GameLoop outlives a throwing frame; creature colour reworked from the Messiaen sources (reflections by triad, complementary flicker, register lightness)*
+*Last Updated: 2026-11-29 — puzzles moved from `public/puzzles/` into SQLite (`data/puzzles.db`, `server/`, `scripts/puzzles.mjs`), backed up to the Pi on every change; the editor's git panel replaced by History + a backup warning; production puzzles published as networks (`deploy/publish.sh`, `deploy/pi/publish.py`), the code deploy ships none; 2026-11-28 — chain pushes (`CreaturePush.pushAhead`); no creature moves into any gate by any means (`CollisionDetector.enteringGate`); earlier the same day — the player pushes creatures, never into an open gate (`core/CreaturePush`, `Creature.push`); 2026-11-23 — the Resound Dev Dock app and ONE shared dev server on 5182 (`scripts/dev-server.sh`, `scripts/dev-app/`); dev builds switch editor ⇄ game from their menus; earlier the same day — the editor's Play runs in the editor's own tab: the camera glides down to the player's eye while the game loads in a same-origin iframe, cross-fades to it, and glides back on Back to Editor (`editor/play/PlayPreview`; the separate game tab, its named-tab reuse and the same-tab undo-history stash are gone); earlier the same day — the editor draws the game's look (GameLookLayer; V toggles the schematic), previewed songs light their creature, Play opens the level in the game (Back to Editor in its pause menu), and the editor plays from a controller (`editor/input/EditorGamepad`); earlier the same day — the designer's pole rulings: the cleanser renamed the WAYSTONE (`cleanser` still loads); R absorbs only a creature in front (40°) and in sight (`core/poleReach`), the reach mark/hint/R on one rule; the world remembers every area's state across pruning (`core/WorldMemory`, was CreatureRegistry); a released creature sings its first note on the press's beat, which replaces clapping (ClapManager, ClapVisual, the C hint, `clapDisplacement` removed); earlier the same day — the pole: R absorbs a creature into the tape, Space releases it (`core/AbsorbManager`, `entities/PoleLook`, the body shader's suck deformation, `core/CreatureRegistry`); recording, tape playback and the waystone's tape wipe retired; earlier the same day — an open door's outline is a soft seam in its view panels (blur + fade into the world, main view only, gone before the emerging side shows), no open shell; the waystone gate's seam leans gold; 2026-11-22 — key hints follow the device in hand (controller glyphs by family: PlayStation, Xbox, Switch, generic; `core/InputDevice`, `core/inputGlyphs`); sound on/off (pause menu entry, P, Share; `core/Sound`, resound-sound's master gain, time runs on); environment look APPROVED; entities in it (`entities/EntityLook`: dark-glass gates with charging electric edges, rippling open gates/doors with the view untouched, slate ramps with chevrons, pale/gold waystone rings), the storm answering a gate being solved in the harmony's colour, no floor grid; earlier the same day — environment look DRAFT (storm-night sky, walls, floor, creature light; `entities/EnvironmentLook`), every wall in one instanced batch with per-instance door-pass hiding, one merged floor mesh per area, staff ink on a pale halo; menus played by keyboard arrows/Enter and the controller (d-pad/left stick, Cross, Circle; `ui/Menu`), world actions only in play; Esc wakes the start gate only into sound; 2026-10-18 — game controller support (`core/Gamepad`: analog sticks, buttons as synthetic keys, a start gate that only wakes into sound); a door's faces all written in its opening frame; door targets at twice their panel's pixels (four times across, eight up at 32-64 px, where a staff's lines are a pixel tall; straight-on warm-ups at half), neighbours handed to the GPU in idle time; each creature's next song built ahead (onset frames build no audio nodes); 2026-10-17 — area-build perf: idle-time neighbor builds, shared staff engravings, per-world puzzle cache, start gate up before loading; survive a 0x0 boot (hidden pane): finite view, resize refit, GameLoop outlives a throwing frame; creature colour reworked from the Messiaen sources (reflections by triad, complementary flicker, register lightness)*

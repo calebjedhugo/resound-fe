@@ -269,4 +269,4 @@ Rhythms are expressed as fractions:
 
 ## Example
 
-See `test-001.json` for a basic single-floor puzzle, or `elevation-demo.json` for a multi-elevation puzzle.
+See the puzzle `test-001` for a basic single-floor puzzle, or `elevation-demo` for a multi-elevation one (puzzles live in the dev database: `node scripts/puzzles.mjs export test-001`).

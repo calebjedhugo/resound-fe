@@ -174,17 +174,20 @@ accidental-memory fix is committed on the library's `main` but not yet
 published — until it ships, the editor shows a courtesy accidental on every
 altered note.)
 
-## Level navigation & live repo autosave (dev)
+## Level navigation, autosave & history (dev)
 
-The editor reads and writes the repo's **real** puzzle files during dev, so
-edits show up in the game on a manual reload.
+The editor reads and writes the dev puzzle database (`data/puzzles.db`,
+`server/puzzleStore.js`) through the dev server, at the URLs the game reads,
+so edits show up in the game on a manual reload.
 
 - **Puzzle picker** (`ui/PuzzlePicker.js`) — one top-of-sidebar dropdown that
   both opens and creates puzzles (replaced the old bottom `LevelPicker`/"Open
   Level" plus the separate top "New Puzzle" button). Manifest-driven: loads
   `/puzzles/manifest.json` for the list and `/puzzles/<id>.json` for the chosen
   level (reusing `io/importPuzzle`); a `+ New puzzle` item makes a fresh model.
-  A not-yet-saved puzzle shows a transient `(unsaved)` entry.
+  A not-yet-saved puzzle shows a transient `(unsaved)` entry. **Delete** takes
+  it out of the list; the database keeps it as a revision (`node
+  scripts/puzzles.mjs restore <id>` brings it back).
 - **Toolbar** (`ui/EditorToolbar.js`) — undo/redo buttons (mirror
   `UndoManager.canUndo/canRedo`; undo/redo is centralized in `EditorApp._undo/_redo`,
   which refits meshes in place: `EntityPlacer.rebuildFromModel` keeps a mesh
@@ -194,60 +197,54 @@ edits show up in the game on a manual reload.
   come from `EDITOR_MAPPING`).
 - **Puzzle id is derived, not typed** — `MetadataPanel` has no ID field. The id
   is `slugify(name)` while the puzzle is new (`EditorApp._puzzleCommitted === false`)
-  and locks after the first repo write, so renaming an existing puzzle never
-  forks its file. A fresh puzzle persists on the first edit that gives it a name
+  and locks after the first save, so renaming an existing puzzle never
+  forks it. A fresh puzzle persists on the first edit that gives it a name
   (→ id); before that, autosave skips and the status reads "Add a name to save".
-- **Autosave to repo** (`io/repoPersistence.js`) — debounced write of the
-  current model to `public/puzzles/<id>.json` (and upserts `manifest.json`).
-  Fires on **every** model mutation via a single central hook:
-  `UndoManager.setOnChange(...)` (wired in `EditorApp.init`). No per-panel
-  wiring. Skipped when the puzzle has no valid `id` yet (new puzzles need an ID
-  first). Loading a level replaces the model *directly* (bypassing the mutation
-  wrappers), so opening a level never writes it back. **A pending autosave is
-  FLUSHED before anything replaces the model** (`_applyRestoredModel`), and
-  git actions and the picker's reads/deletes first wait for it to land
-  (`_settleAutoSave`): left to its timer it wrote the NEWLY opened puzzle and
-  dropped the old one's last edit. A save landing after a swap leaves the
-  open puzzle's id lock, picker selection and status alone. **Revert and its
-  ⌘Z restore HOLD autosave until they reload** (`_rewriteFilesWithGit`): an
-  edit made while git rewrites the files goes with the model it replaces
-  (written back, it re-dirtied the revert / overwrote the restore).
-- **Dev endpoint** — `POST /api/puzzles/:id` is a Vite `configureServer`
-  middleware in `vite.config.js` (dev-only; validates the id, matches body id,
-  writes pretty-printed JSON). Browsers can't write repo files, so this bridge
-  is required. **Changing `vite.config.js` requires a dev-server restart.**
-  Writes run one at a time in arrival order (a save still waiting its turn
-  takes a newer save of the same puzzle); a file whose formatted bytes would
-  not change is not rewritten (so an edit leaves `manifest.json` alone unless
-  the puzzle's name/difficulty changed).
-- **Git controls** (`ui/GitPanel.js` + `io/gitControls.js`) — dev-only
-  Commit / Pull / Push / Revert in the sidebar, over `/api/git/*` (a second
-  `configureServer` middleware, `gitPlugin`, that shells out via `execFile`).
-  The panel **hides itself** when `/api/git` is unreachable (production build).
-  Its status re-reads **after each repo write lands** (`repoPersistence.onRepoWrite`)
-  and after its own actions, one read at a time — never per edit (each read
-  spawns git on the dev server, and a per-edit read ran before the autosave).
-  An action's result ("Reverted — ⌘Z to restore", an error; `showResult`)
-  stays up through later reads of the SAME status, until the next action, a
-  status change, or an edit that disarms the ⌘Z restore (`clearNote`).
-  **Commit and Revert scope to `public/puzzles/`** (Commit stages only that
-  path, so Husky/lint-staged never sees unrelated files); **Pull/Push are
-  whole-repo** (git can't push a subtree). **Revert = `git stash push -u --
-  public/puzzles`** (undoable, sweeps up new untracked puzzle files too); the
-  editor then reloads the open puzzle from disk and arms a **one-shot Cmd-Z**
-  that pops the stash (`EditorApp._pendingUnrevert`, cleared by any model
-  mutation — see the `setOnChange` hook and the keydown handler). Pull also
-  reloads the open puzzle. **`vite.config.js` changes need a server restart.**
-- First edit through the editor **reformats** a hand-authored puzzle file to
-  2-space JSON (compact inline note objects expand). Expected; commit it once.
+- **Autosave** (`io/repoPersistence.js`) — debounced `POST
+  /api/puzzles/<id>` of the current model (one transaction: the puzzle and
+  its manifest place; a new id goes last). Fires on **every** model mutation
+  via a single central hook: `UndoManager.setOnChange(...)` (wired in
+  `EditorApp.init`). No per-panel wiring. Skipped when the puzzle has no
+  valid `id` yet. Loading a level replaces the model *directly* (bypassing
+  the mutation wrappers), so opening a level never writes it back. **A
+  pending autosave is FLUSHED before anything replaces the model**
+  (`_applyRestoredModel`), and a restore and the picker's reads/deletes
+  first wait for it to land (`_settleAutoSave`): left to its timer it wrote
+  the NEWLY opened puzzle and dropped the old one's last edit. A save
+  landing after a swap leaves the open puzzle's id lock, picker selection
+  and status alone.
+- **Dev endpoints** — `server/puzzleServer.js` (a Vite plugin mounted by
+  `vite.config.js`; dev-only): the `/puzzles/...` reads, `POST`/`DELETE
+  /api/puzzles/<id>` (validates the id, matches body id), revisions and
+  `GET /api/sync`. Browsers can't write the database, so this bridge is
+  required. Vite restarts itself when `vite.config.js` or a `server/` file
+  it imports changes (the designer's window reloads).
+- **History** (`ui/HistoryPanel.js`, sidebar) — the open puzzle's revisions,
+  newest first (`GET /api/puzzles/<id>/revisions`): each the state BEFORE an
+  autosave (one kept per 10 min of editing), a delete, an import or a
+  restore replaced it. Re-read after each write lands
+  (`repoPersistence.onRepoWrite`) and when a puzzle opens — never per edit.
+  **Clicking one restores it as an ordinary undoable edit**
+  (`EditorApp._restoreRevision`): the last edit lands, the database takes
+  the revision (`.../restore`, keeping the replaced state as a revision),
+  then the model takes it as ONE undo step
+  (`UndoManager.replaceModelUndoable`), whose autosave writes the same
+  document back. ⌘Z brings the edit back (and writes it). Nothing applies
+  if another puzzle opened meanwhile. "Restored … — ⌘Z to undo" stays up
+  until the next edit (`clearNote`). Hidden with no dev server.
+- **Pi backup warning** (`ui/SyncWarning.js`, top-left of the viewport) —
+  the dev server backs the database up to the Pi after each change
+  (`server/backupSync.js`); while that fails the banner says "Couldn't back
+  up puzzles to the Pi — edits are saved locally" + the reason. Read every
+  5 s (`GET /api/sync`); it clears after the server's own retry (60 s)
+  succeeds. Dismissed (×), it stays down until a backup succeeds and a new
+  one fails (the server's `failure` episode count).
 - The game picks up changes on a plain tab reload (`PuzzleLoader` fetches at
   runtime); there is no auto-reload of the game tab.
-- **Startup is disk-authoritative** (`EditorApp._restoreSession`). Because
-  autosave keeps disk current, on load the editor re-fetches the last-open
-  level from the repo (by id) instead of trusting the localStorage snapshot,
-  which can be stale (e.g. the file was reverted via git). Falls back to the
-  localStorage snapshot only for a not-yet-saved puzzle (no id / not in the
-  manifest).
+- **Startup is database-authoritative** (`EditorApp._restoreSession`): on
+  load the editor re-fetches the last-open level by id instead of trusting
+  the localStorage snapshot, which can be stale. Falls back to the snapshot
+  only for a not-yet-saved puzzle (no id / not in the manifest).
 
 ## The floor: tiles the designer builds (2026-11-24)
 
@@ -559,9 +556,9 @@ remains in the schema/serialization untouched.
 
 - **All link mutations go through `io/portalLinks.js`** (create/clear/rename/
   release-on-delete). Links are bidirectional: every operation also updates
-  the PARTNER — a cross-puzzle partner's file via the dev endpoint, a
+  the PARTNER — a cross-puzzle partner via the dev endpoint, a
   SAME-puzzle partner (in-level teleport door) through the UndoManager
-  (never the file: that would race autosave). Don't set `data.link`
+  (never the endpoint: that would race autosave). Don't set `data.link`
   directly on the model.
 - **Same-puzzle doors:** the puzzle picker in the Portal Link section lists
   the open puzzle as "(this puzzle)"; its gates come from the LIVE model
@@ -583,7 +580,7 @@ remains in the schema/serialization untouched.
   the partner file is not. Unlink with Clear Link, not Cmd+Z. (Same-puzzle
   links are fully undoable — both sides live in the model, two undo steps.)
 - **Materialization:** listing a puzzle as a link target assigns missing gate
-  ids/facing into its file on disk (write-on-read) — otherwise a
+  ids/facing into it in the database (write-on-read) — otherwise a
   never-resaved puzzle would have nothing linkable.
 - PropertyPanel renders the Gate ID / Facing fields and the Portal Link
   section; linked gates glow violet in the viewport (`EntityPlacer`

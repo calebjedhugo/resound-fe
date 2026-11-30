@@ -1,19 +1,72 @@
-# Deploy — resound.calebhugo.com (POC)
+# Deploy — resound.calebhugo.com
 
-Public POC build of Resound, hosted on the Pi (nginx + the existing `calebhugo`
+Public build of Resound, hosted on the Pi (nginx + the existing `calebhugo`
 Cloudflare Tunnel), same house pattern as the other `*.calebhugo.com` static
-apps. Ships **only the `poc-*` levels** and the game — no editor, no dev/test
-puzzles. **The POC levels were deleted 2026-11-25:** the live site keeps the
-last deploy, and `build-poc.mjs` refuses to stage until `poc-*` levels exist
-again (or the stage picks a new set).
+apps. Two independent halves, each touching only its own files:
+
+- **The code** (`deploy/deploy.sh`): the game alone, no editor, **no puzzles**.
+- **The puzzles** (`deploy/publish.sh <entry>`): a network of levels from the
+  dev database (`data/puzzles.db`), stored in a database on the Pi and
+  rendered to static files. No service runs on the Pi; nginx serves files.
+
+**Live now (2026-11-29):** the July game build, with the POC network
+(`poc-*`, entry `poc-threshold`) published through the puzzle pipeline (its
+levels exist only in the Pi's database; the dev database doesn't have them).
 
 - **Live:** https://resound.calebhugo.com
-- **Pi web root:** `/var/www/resound.calebhugo.com/`
+- **Pi web root:** `/var/www/resound.calebhugo.com/` (`puzzles/` = the publish's)
+- **Pi puzzle database:** `~/resound/resound.db` (+ `publish.py`, the last `bundle.json`)
+- **Dev database backup:** `~/resound/backups/puzzles.dev.db` (the dev server's)
 - **Local nginx port:** `127.0.0.1:8100` (tunnel proxies the hostname to it)
 - **Tunnel:** `calebhugo` (`cloudflared-calebhugo.service`), ingress in
   `~/.cloudflared/calebhugo-tunnel.yml`
 
-## Deploy (repeatable)
+**IMPORTANT (Claude's sandbox):** both scripts reach the Pi with ssh/scp/rsync
+flags, so they need `dangerouslyDisableSandbox: true` (only these scripts of
+this repo). Plain `ssh hugopi <cmd>` and `scp` run outside the sandbox anyway.
+
+## Publish puzzles (make a network live)
+
+```bash
+deploy/publish.sh <entry-puzzle-id>            # from data/puzzles.db
+deploy/publish.sh --db other.db <entry-id>     # from another puzzle database
+```
+
+1. `node scripts/puzzles.mjs bundle <entry> <file>` on the Mac: the entry plus
+   every puzzle reachable through gate links (`link.puzzleId`, breadth-first),
+   the entry first, the rest in the dev manifest's order. Refuses a link to a
+   puzzle the database doesn't have.
+2. The bundle and `deploy/pi/publish.py` go to `~/resound/` on the Pi (scp).
+3. `python3 resound/publish.py publish resound/bundle.json` on the Pi
+   (stdlib only; the Pi's Node 18 has no sqlite):
+   - in ONE transaction replaces the `puzzles` table of `~/resound/resound.db`
+     and adds a `publishes` row (time, entry, ids);
+   - renders the web root's `puzzles/` from the database: each `<id>.json`,
+     `manifest.json` (the entry first: the game boots into it; Esc's menu
+     lists the set), `preload.js` (below), each with a level-9 `.gz` beside it
+     for `gzip_static` (none when gzip wouldn't shrink it). Levels first,
+     then `manifest.json` and `preload.js`, and only then are the files of
+     levels no longer published removed, so no page load 404s. Unchanged
+     files are not rewritten (their ETags survive); writes are atomic.
+
+Re-render the files from the Pi's database alone (nothing on the Mac):
+
+```bash
+ssh hugopi python3 resound/publish.py render
+```
+
+**`preload.js`** (written at publish time; index.html loads it first in the
+head): preloads the level a page load enters (a listed `?puzzle=<id>` deep
+link's, else the first) and its linked neighbors, which the boot fetches
+right after the manifest (three serial round trips otherwise, after the
+scripts run). The page links the manifest itself. Plain same-origin script:
+the CSP runs no inline script.
+
+`deploy/publish.test.js` runs publish.py against a temp database and web root
+and checks the page preloads exactly what the boot fetches;
+`scripts/puzzles.test.js` checks the bundle.
+
+## Deploy the code (repeatable)
 
 ```bash
 ./deploy/deploy.sh
@@ -21,31 +74,28 @@ again (or the stage picks a new set).
 
 Which does:
 1. `RESOUND_BUILD=game npm run build` → `dist/` (the game alone — no editor
-   in the build, so the game's chunks carry nothing only the editor uses — plus
-   all puzzles).
-2. `node deploy/build-poc.mjs` → `deploy/dist-poc/` — strips `editor.html` and
-   its editor-only assets if a full build has them, prunes `puzzles/` to the
-   `poc-*` files, and writes a manifest filtered to those entries (order
-   preserved, so the game boots into `poc-threshold` and Esc's menu lists only
-   the POC set). `index.html` gets `<link rel="preload" as="fetch">` for the
-   JSON the boot fetches (manifest, the level it enters, that level's linked
-   neighbors: three serial round trips otherwise, after the scripts run). The
-   page links the manifest; the level's chain follows a `?puzzle=<id>` deep
-   link, so a hashed plain script (`assets/preload-*.js`, first in the head;
-   the CSP runs no inline script) adds those links. Every text file gets
-   a level-9 `.gz` beside it (for nginx `gzip_static`), and `.deploy-assets`
+   in the build, so the game's chunks carry nothing only the editor uses).
+2. `node deploy/build-stage.mjs` → `deploy/dist-stage/` — strips `editor.html`
+   and its editor-only assets if a full build has them, drops any `puzzles/`,
+   and puts `<script src="/puzzles/preload.js">` first in index.html's head and
+   `<link rel="preload" as="fetch">` for the manifest. Every text file gets a
+   level-9 `.gz` beside it (for nginx `gzip_static`), and `.deploy-assets`
    lists the hashed assets.
-3. `deploy/upload.sh deploy/dist-poc chugo@hugopi:/var/www/resound.calebhugo.com/`
+3. `deploy/upload.sh deploy/dist-stage chugo@hugopi:/var/www/resound.calebhugo.com/`
    — plain rsync passes, ordered so no page ever 404s a chunk: new hashed
-   assets first, then the puzzles, then `index.html` (and only then are stale
-   unhashed files deleted). The previous deploy's assets stay for pages loaded
-   before this one; only older ones are pruned (the server's `.deploy-assets`,
-   recorded each deploy, says which). While `index.html` changes it records
-   both builds, so a deploy that stops there leaves both for the next one to
-   keep. Re-running is safe; the first deploy onto a root with no
-   `.deploy-assets` prunes nothing.
+   assets first, then the other unhashed files, then `index.html` (and only
+   then are stale unhashed files deleted). **Every pass excludes `puzzles/`**:
+   the code deploy never touches the published levels. The previous deploy's
+   assets stay for pages loaded before this one; only older ones are pruned
+   (the server's `.deploy-assets`, recorded each deploy, says which). While
+   `index.html` changes it records both builds, so a deploy that stops there
+   leaves both for the next one to keep. Re-running is safe; the first deploy
+   onto a root with no `.deploy-assets` prunes nothing.
 
-`deploy/dist-poc/` is a build artifact (gitignored). `deploy/build.test.js`
+A new game build needs a publish to have happened (its index.html loads
+`/puzzles/preload.js`); one has.
+
+`deploy/dist-stage/` is a build artifact (gitignored). `deploy/build.test.js`
 and `deploy/upload.test.js` (in `npm test`) pin the chunking, staging and
 upload order.
 
@@ -56,8 +106,9 @@ upload order.
   game edit renames only the game's, unless it starts or stops using one of
   a package's exports): `public, max-age=31536000, immutable` — never
   revalidated.
-- Everything else (`index.html`, `puzzles/*.json`): `no-cache` + ETag — a 304
-  on every load until a deploy changes the file.
+- Everything else (`index.html`, `puzzles/*.json`, `puzzles/preload.js`):
+  `no-cache` + ETag — a 304 on every load until a deploy or publish changes
+  the file.
 - `gzip_static` serves the precompressed `.gz`; `gzip` (level 6) covers any
   file without one. `gzip_proxied any`: requests arrive through the tunnel.
 
@@ -119,8 +170,9 @@ ssh chugo@hugopi 'cloudflared tunnel route dns calebhugo resound.calebhugo.com &
 
 ## Notes
 
-- The editor's write/git endpoints are Vite dev-server middleware — they don't
-  exist in a static production build, so dropping `editor.html` loses nothing.
+- The editor's endpoints (puzzle writes, revisions, backup status) are Vite
+  dev-server middleware (`server/puzzleServer.js`) — they don't exist in a
+  static production build, so dropping `editor.html` loses nothing.
 - `window.__resoundDebug` is `import.meta.env.DEV`-only and is absent in the
   production bundle by design.
 - CSP is game-friendly but tight (`deploy/nginx-resound.conf`): same-origin
