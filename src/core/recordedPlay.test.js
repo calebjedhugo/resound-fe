@@ -10,9 +10,11 @@
  * rather than on a grid line (the matcher no longer snaps onsets to a 16th
  * grid on the listener's clock).
  *
- * The one difference, ruled in: a gate consumes a completed TAKE, not
+ * The differences, ruled in: a gate consumes a completed TAKE, not
  * everything heard (Gate._consumeTake), so a take that starts as another
- * ends counts too (EXTRA_TAKES).
+ * ends counts too (EXTRA_TAKES); and a gate waking from a lockout into
+ * sound still going on keeps wrong notes quiet until a pause
+ * (QUIET_FLASHES).
  */
 import gameState from 'core/GameState';
 import Gate from 'entities/Gate';
@@ -31,6 +33,32 @@ const SHIFT_MS = 100;
 // the previous one's window closed (elevation-demo's creature and the
 // player's take overlapping)
 const EXTRA_TAKES = { 'elev-wrong:elevation-demo:gate': ['T10032'] };
+
+// Flashes ruled QUIET (waking into a song, 2026-11-29): a gate that wakes
+// from a lockout into sound still going on drops a wrong note without a
+// flash or a new lockout until a pause. A jammer that never pauses flashes
+// once; the awakening's continuous singing flashes only after its pauses.
+// Every take still lands as before.
+const allFlashesAfterTheFirst = (id) =>
+  recorded.outcomes[id]
+    .split(' ')
+    .filter((event) => event[0] === 'M')
+    .slice(1);
+const QUIET_FLASHES = {
+  'jam-tape:poc-jam:exit-jammed': allFlashesAfterTheFirst('jam-tape:poc-jam:exit-jammed'),
+  'jam-tape:poc-dance:entry-a': allFlashesAfterTheFirst('jam-tape:poc-dance:entry-a'),
+  'awakening-tape:awakening:gate': [
+    'M5632',
+    'M8032',
+    'M10432',
+    'M17632',
+    'M29632',
+    'M41632',
+    'M53632',
+    'M65632',
+    'M77632',
+  ],
+};
 
 /** Feed a stream to a fresh listener of its kind, frame by frame; what it did. */
 function replay(stream) {
@@ -97,7 +125,10 @@ describe('Recorded play of real levels, fed to real gates and fountains', () => 
     const differences = [];
     heardStreams.forEach((stream) => {
       const extra = EXTRA_TAKES[stream.id] || [];
-      const was = recorded.outcomes[stream.id].split(' ').filter(Boolean);
+      const quiet = QUIET_FLASHES[stream.id] || [];
+      const was = recorded.outcomes[stream.id]
+        .split(' ')
+        .filter((event) => event && !quiet.includes(event));
       const heard = replay(stream);
       const now = heard.filter((event) => !extra.includes(event));
       const missing = extra.filter((event) => !heard.includes(event));

@@ -205,7 +205,11 @@ instead of "fixing" it.
   and LOCKS a gate out (`Gate.MISMATCH_LOCKOUT_MS`: heard notes voided,
   deaf for the window, red glow decays across it). So a gate's song must
   START clean; it can no longer ride in behind wrong notes. Fountains
-  flash immediately but don't lock out. See DESIGN.md "Matching"
+  flash immediately but don't lock out. A gate that wakes from a lockout
+  into a sound still going on keeps wrong notes QUIET (no flash, no new
+  lockout) until a pause or it opens (`Gate._wakingIntoSong`, ruled
+  2026-11-29): else a loop could re-lock it every bar forever. See
+  DESIGN.md "Matching"
 - Gates/fountains judge via `evaluatePhrasesCached` (`core/phraseMatching`):
   re-judged only when what it reads changes or the verdict's next turn
   passes, never per frame. So a listener's `capturedNotes` is APPEND-ONLY:

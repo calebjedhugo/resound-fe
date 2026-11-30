@@ -312,6 +312,19 @@ automated playtesters can observe them.)
     flash decays over exactly the lockout window, doubling as the wordless
     "gate is resetting — wait" signifier. Fountains keep the old
     no-lockout capture (flash is immediate there too).
+  - **Waking into a song (ruled 2026-11-29):** a gate that wakes from a
+    lockout while a sound is still going on (no pause of
+    `PHRASE_GAP_BEATS` since the last sound in range) can only hear that
+    song from partway through, so a wrong note is QUIET until what it
+    hears next pauses or it opens: what it heard is dropped, but no flash
+    and no new lockout (`Gate._wakingIntoSong`). It catches the song's next
+    start. Before this, a loop assembled within earshot could be locked
+    out forever: william-four-note's gate-2 (a 4-beat loop at 120 bpm)
+    woke 3 beats on, heard a wrong note one beat into the next loop, and
+    went deaf again, every bar. `first-species-counterpoint`'s gate-2
+    escaped only because its 8-beat loop happened to line up. A song must still
+    start clean; a continuous jammer still jams, but flashes once rather
+    than every lockout.
 - **Creatures sing on the beat, loop after loop (2026-11-24):** a creature's
   songs start `period` beats apart — its `interval`, or, for a song as long
   as that or longer, the song itself rounded up to a whole beat (it sings

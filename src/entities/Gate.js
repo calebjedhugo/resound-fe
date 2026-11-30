@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import ListeningManager from 'core/ListeningManager';
-import { evaluatePhrasesCached, TOL_BEATS } from 'core/phraseMatching';
+import { evaluatePhrasesCached, TOL_BEATS, PHRASE_GAP_BEATS } from 'core/phraseMatching';
 import SongMatcher from 'core/SongMatcher';
 import { soundingBeats } from 'core/noteBeats';
 import gameState from 'core/GameState';
@@ -98,6 +98,14 @@ class Gate extends Entity {
     this._inProgress = false;
     this._fade = 0;
     this._lockoutUntilMs = 0;
+    // Waking into a song (ruled 2026-11-29): from a lockout until what it
+    // hears next pauses (or it opens), a wrong note is QUIET — no flash, no
+    // new lockout, only what it heard dropped. A gate that wakes mid-song
+    // can only hear that song from partway through; it waits for the song's
+    // next start instead of calling the middle wrong. `_lastSoundEndMs`:
+    // when the latest sound it was in range of (deaf or not) stops.
+    this._wakingIntoSong = false;
+    this._lastSoundEndMs = -Infinity;
     // How many times this gate has opened (the storm strikes on each:
     // entities/EnvironmentLook), and the area whose creatures light it
     this.openings = 0;
@@ -147,11 +155,6 @@ class Gate extends Entity {
    * @param {Object} noteEvent - { pitch, length, timestamp, source, sourcePosition }
    */
   onNoteCaptured(noteEvent) {
-    // Deaf during the wrong-note lockout: the note isn't captured at all, so
-    // a correct song started inside the window can only ever land as a tail
-    // (which mismatches and re-locks). See MISMATCH_LOCKOUT_MS.
-    if (Date.now() < this._lockoutUntilMs) return;
-
     // A sound carries as far as its source's audible range (fall back to our
     // own range for sources that don't declare one). Sound from another area
     // arrives via the doorway: sourcePosition is the door on OUR side and
@@ -162,6 +165,23 @@ class Gate extends Entity {
     // leak between the faces. (Cross-area pairs get the same treatment in
     // PortalManager's seam router.)
     if (!this._reaches(noteEvent)) return; // Too far, ignore
+
+    // A pause before this note ends any waking into a song: what it hears
+    // now starts fresh. Every sound in range counts, heard or not.
+    const msPerBeat = 60000 / (gameState.musicalClock ? gameState.musicalClock.tempo : 120);
+    const startMs = Number.isFinite(noteEvent.timestamp) ? noteEvent.timestamp : Date.now();
+    if (startMs > this._lastSoundEndMs + PHRASE_GAP_BEATS * msPerBeat) {
+      this._wakingIntoSong = false;
+    }
+    this._lastSoundEndMs = Math.max(
+      this._lastSoundEndMs,
+      startMs + soundingBeats(noteEvent) * msPerBeat
+    );
+
+    // Deaf during the wrong-note lockout: the note isn't captured at all, so
+    // a correct song can't ride in behind wrong notes. See
+    // MISMATCH_LOCKOUT_MS.
+    if (Date.now() < this._lockoutUntilMs) return;
 
     // Capture the note
     this.capturedNotes.push(noteEvent);
@@ -245,7 +265,15 @@ class Gate extends Entity {
       const endMs = take && Number.isFinite(take.endMs) ? take.endMs : Date.now();
       const lead = SongMatcher.targetTimeline(this.requiredSong).onsets[0]?.beat || 0;
       this._consumeTake(take);
+      this._wakingIntoSong = false;
       this.open(endMs + (lead + Gate.LOOP_LATE_BEATS) * msPerBeat);
+    } else if (result === 'mismatch' && this._wakingIntoSong) {
+      // Woke into a song already under way: what it heard was the song's
+      // middle, not a wrong note. Drop it quietly and wait for the song's
+      // next start (a mismatch means no heard note could start it).
+      this.capturedNotes = [];
+      this._trimHorizonMs = Date.now();
+      this._lastJudgedStartBeat = undefined;
     } else if (result === 'mismatch') {
       // A wrong note snaps the gate back to solid (then the red flash lands)
       this._fade = 0;
@@ -256,6 +284,9 @@ class Gate extends Entity {
       this._trimHorizonMs = Date.now();
       this._lastJudgedStartBeat = undefined;
       this._lockoutUntilMs = Date.now() + Gate.MISMATCH_LOCKOUT_MS;
+      // ...and, if the sound goes on through the lockout, it wakes into it
+      // (see _wakingIntoSong)
+      this._wakingIntoSong = true;
       // ...and breaks the loop: a door its loop held closes (one opened by
       // fiat stays open until close())
       if (this._holdUntilMs !== Infinity) {
@@ -518,6 +549,7 @@ class Gate extends Entity {
     this._inProgressSinceMs = null;
     this._mismatchFlashUntil = null;
     this._lockoutUntilMs = 0;
+    this._wakingIntoSong = false;
     this._applyLook();
   }
 

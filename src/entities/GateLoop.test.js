@@ -33,10 +33,16 @@ function enterRoom({ song, singers }) {
       playerStart: { x: 5, y: 0, z: 8 },
       entities: [
         { type: 'gate', position: { x: 5, y: 0, z: 3 }, song },
-        ...singers.map(({ x = 5, z = 5, song: sung, interval }) => ({
+        ...singers.map(({ x = 5, z = 5, song: sung, interval, phase }) => ({
           type: 'creature',
           position: { x, y: 0, z },
-          data: { song: sung, interval, audibleRange: 10, maxSpeed: 0 },
+          data: {
+            song: sung,
+            interval,
+            audibleRange: 10,
+            maxSpeed: 0,
+            ...(phase === undefined ? {} : { phase }),
+          },
         })),
       ],
     })
@@ -227,5 +233,54 @@ describe('A wrong note breaks the loop', () => {
     singers[1].sing(); // a D4 now
     await runBeats(1);
     expect(gate.isOpen).toBe(false);
+  });
+});
+
+// Waking into a song (ruled 2026-11-29): a gate that wakes from a lockout
+// while a song is already under way can only hear it from partway through —
+// it waits quietly for the song's next start instead of calling the middle
+// wrong (william-four-note's gate-2 was locked out forever by this: deaf for
+// 3 beats, then a wrong note 1 beat in, every 4-beat loop).
+describe('A gate waking from a lockout into a song', () => {
+  const e = (pitch) => ({ pitch, length: '1/8' });
+  const q = (pitch) => ({ pitch, length: '1/4' });
+  const HALF_REST = { length: '1/2' };
+
+  it('catches a loop it was locked out of while it was assembled, one singer a bar', async () => {
+    const { gate, singers } = enterRoom({
+      song: [e('C5'), e('C5'), e('B4'), e('A4'), q('B4'), q('C5')],
+      singers: [
+        { x: 3, song: [e('C5'), e('C5'), REST, HALF_REST], interval: 4, phase: 0 },
+        { x: 4, song: [e('B4'), e('A4'), REST, HALF_REST], interval: 4, phase: 1 },
+        { x: 6, song: [q('B4'), REST, HALF_REST], interval: 4, phase: 2 },
+        { x: 7, song: [q('C5'), REST, HALF_REST], interval: 4, phase: 3 },
+      ],
+    });
+    const homes = singers.map((s) => ({ x: s.position.x, z: s.position.z }));
+    singers.forEach((s) => moveTo(s, 999, 999));
+    const glows = [];
+    const watch = () => glows.push(gate.lockoutGlow);
+    // The singers come into earshot a bar apart: the partial song locks it out
+    for (let i = 0; i < singers.length; i += 1) {
+      moveTo(singers[i], homes[i].x, homes[i].z);
+      // eslint-disable-next-line no-await-in-loop
+      await runBeats(4, watch);
+    }
+    expect(Math.max(...glows)).toBeGreaterThan(0);
+    await untilOpen(gate, 12);
+    expect(await everClosed(gate, 8)).toBe(false);
+  });
+
+  it('a pause ends the waking: a wrong note after silence still locks it out', async () => {
+    const { gate } = enterRoom({
+      song: [C4, E4],
+      singers: [{ song: [D4], interval: 8 }],
+    });
+    await runBeats(1);
+    expect(gate.lockoutGlow).toBeGreaterThan(0); // the first D4
+    await runBeats(5); // the lockout passes, the singer rests
+    expect(gate.lockoutGlow).toBe(0);
+    await runBeats(3); // the next D4, after a pause: a wrong note again
+    expect(gate.lockoutGlow).toBeGreaterThan(0);
   });
 });
