@@ -185,6 +185,18 @@ export default class UndoManager {
     this._model._nextEntityId = Math.max(...source.getEntities().map((e) => e.id), 0) + 1;
   }
 
+  /**
+   * Replace the model's contents as ONE ordinary undoable edit (a revision
+   * restored from the History panel): undo brings the old contents back,
+   * and the change fires, so it autosaves like any edit.
+   * @param {EditorPuzzleModel} source - model whose contents to copy in
+   */
+  replaceModelUndoable(source) {
+    this._pushUndo(this._saveState());
+    this.replaceModel(source);
+    this._emitChange();
+  }
+
   _restoreState(snapshot) {
     this._model._metadata = { ...snapshot.metadata };
     this._model._playerSpawn = snapshot.playerSpawn ? { ...snapshot.playerSpawn } : null;

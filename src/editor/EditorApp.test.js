@@ -200,7 +200,7 @@ function setupEditorDOM() {
         <div id="toolbar-panel"></div>
         <div id="puzzle-panel"></div>
         <div id="world-panel"></div>
-        <div id="git-panel"></div>
+        <div id="history-panel"></div>
         <div id="elevation-panel"></div>
         <div id="entity-toolbar"></div>
         <div id="property-panel"></div>
@@ -2308,45 +2308,43 @@ describe('EditorApp wiring', () => {
   });
 });
 
-describe('EditorApp git status follows the autosave', () => {
+describe('EditorApp history follows the autosave', () => {
   let app;
-  let changedFiles; // puzzle files the fake dev server has written (uncommitted)
-  let statusReads;
+  let revisionReads;
+  let saves;
 
-  /** A dev server that dirties a puzzle file on each POST and reports it in git status. */
+  /** A dev server that keeps a revision of each save before the first. */
   function fakeDevServer(url, opts = {}) {
     const reply = (body) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
-    if (url === '/api/git/status') {
-      statusReads += 1;
-      return reply({
-        ok: true,
-        branch: 'main',
-        changedCount: changedFiles.size,
-        files: [...changedFiles],
-        ahead: 0,
-        behind: 0,
-        hasUpstream: false,
-      });
+    if (/^\/api\/puzzles\/[^/]+\/revisions$/.test(url)) {
+      revisionReads += 1;
+      const revisions = saves.slice(0, -1).map((json, i) => ({
+        id: i + 1,
+        createdAt: Date.now(),
+        reason: 'save',
+        name: json.name,
+      }));
+      return reply({ revisions: revisions.reverse() });
     }
     if (url.startsWith('/api/puzzles/') && opts.method === 'POST') {
-      changedFiles.add(url);
+      saves.push(JSON.parse(opts.body));
       return reply({ ok: true });
     }
     return reply({ puzzles: [] }); // manifest: nothing saved yet
   }
 
-  const commitButton = () =>
-    [...document.querySelectorAll('#git-panel button')].find((b) => b.textContent === 'Commit');
+  const items = () => [...document.querySelectorAll('#history-panel .history-item')];
+  const historyStatus = () => document.querySelector('#history-panel .history-status').textContent;
 
   beforeEach(async () => {
     setupEditorDOM();
-    changedFiles = new Set();
-    statusReads = 0;
+    revisionReads = 0;
+    saves = [];
     global.fetch = jest.fn(fakeDevServer);
     jest.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
     app = new EditorApp();
     app.init();
-    await jest.advanceTimersByTimeAsync(0); // the panel's first read: a clean tree
+    await jest.advanceTimersByTimeAsync(0);
   });
 
   afterEach(() => {
@@ -2357,35 +2355,107 @@ describe('EditorApp git status follows the autosave', () => {
     jest.restoreAllMocks();
   });
 
-  it('enables Commit once the first edit on a clean tree has been saved', async () => {
-    expect(commitButton().disabled).toBe(true);
+  it('shows a new puzzle has no history until its first save, then its revisions', async () => {
+    expect(historyStatus()).toBe('Not saved yet');
 
     app.undoManager.setMetadata({ id: 'first-edit', name: 'First Edit' });
     await jest.advanceTimersByTimeAsync(600); // past the autosave debounce
+    expect(historyStatus()).toBe('No earlier versions yet');
 
-    expect(changedFiles.size).toBe(1);
-    expect(commitButton().disabled).toBe(false);
+    app.undoManager.setMetadata({ tempo: 99 });
+    await jest.advanceTimersByTimeAsync(600);
+    expect(items()).toHaveLength(1);
+    expect(items()[0].textContent).toMatch(/autosave · First Edit$/);
   });
 
-  it('reads git status once per save, not once per edit', async () => {
-    const readsBefore = statusReads;
-
+  it('reads the revisions once per save, not once per edit', async () => {
     app.undoManager.setMetadata({ id: 'burst', name: 'Burst' });
+    await jest.advanceTimersByTimeAsync(600);
+    const readsBefore = revisionReads;
+
     for (let tempo = 100; tempo < 110; tempo += 1) app.undoManager.setMetadata({ tempo });
     await jest.advanceTimersByTimeAsync(600);
 
-    expect(statusReads - readsBefore).toBe(1);
+    expect(revisionReads - readsBefore).toBe(1);
+  });
+});
+
+describe('EditorApp warns when the puzzles could not be backed up to the Pi', () => {
+  let app;
+  let sync; // what GET /api/sync answers
+
+  const banner = () => document.querySelector('#editor-viewport .sync-warning');
+  const shown = () => banner().style.display !== 'none';
+  /** The server's backup status changes; the editor's next read (every 5 s) sees it. */
+  async function serverSays(status) {
+    sync = { enabled: true, target: 'chugo@hugopi:x', ...status };
+    await jest.advanceTimersByTimeAsync(5000);
+  }
+
+  beforeEach(async () => {
+    setupEditorDOM();
+    sync = { enabled: true, state: 'ok', error: null, failure: 0 };
+    global.fetch = jest.fn(async (url) => ({
+      ok: true,
+      json: async () => (url === '/api/sync' ? sync : { puzzles: [], revisions: [] }),
+    }));
+    jest.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+    app = new EditorApp();
+    app.init();
+    await jest.advanceTimersByTimeAsync(0);
+  });
+
+  afterEach(() => {
+    app.dispose();
+    app = null;
+    document.body.innerHTML = '';
+    delete global.fetch;
+    jest.restoreAllMocks();
+  });
+
+  it('shows the failure and its reason, and clears once a backup succeeds', async () => {
+    expect(shown()).toBe(false);
+
+    await serverSays({ state: 'failed', error: 'ssh: connect timed out', failure: 1 });
+    expect(shown()).toBe(true);
+    expect(banner().textContent).toContain(
+      "Couldn't back up puzzles to the Pi — edits are saved locally. (ssh: connect timed out)"
+    );
+
+    await serverSays({ state: 'ok', error: null, failure: 1 });
+    expect(shown()).toBe(false);
+  });
+
+  it('stays dismissed until a backup succeeds and a later one fails', async () => {
+    await serverSays({ state: 'failed', error: 'down', failure: 1 });
+    banner().querySelector('.sync-warning-dismiss').click();
+    expect(shown()).toBe(false);
+
+    await serverSays({ state: 'failed', error: 'still down', failure: 1 }); // the retry failed too
+    expect(shown()).toBe(false);
+
+    await serverSays({ state: 'ok', error: null, failure: 1 });
+    await serverSays({ state: 'failed', error: 'down again', failure: 2 });
+    expect(shown()).toBe(true);
+  });
+
+  it('shows nothing with no dev server behind the page', async () => {
+    global.fetch = jest.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    await jest.advanceTimersByTimeAsync(5000);
+
+    expect(shown()).toBe(false);
   });
 });
 
 describe('EditorApp writes each edit to its own puzzle', () => {
   let app;
-  let head; // the puzzle files as committed: what a revert puts back
-  let disk; // puzzle id -> its file, as the fake dev server holds it
-  let stash; // the files a revert stashed: what ⌘Z (unrevert) puts back
-  let log; // file writes and git actions, in the order the server got them
+  let disk; // puzzle id -> its document, as the fake dev server holds it
+  let revisions; // puzzle id -> [{ id, json }], oldest first
+  let log; // writes, deletes and restores, in the order the server got them
   let releaseDelete = null; // set while a delete's reply is held back
-  let releaseGit = null; // set while a git action's reply is held back
+  let releaseRestore = null; // set while a restore's reply is held back
 
   const puzzle = (id) => ({
     id,
@@ -2400,12 +2470,12 @@ describe('EditorApp writes each edit to its own puzzle', () => {
   const reply = (body) => ({ ok: true, json: () => Promise.resolve(body) });
 
   /**
-   * The dev server: static puzzle files, the puzzle writer, git. With
-   * `holdDeletes`, a delete takes effect at once but its reply waits for
-   * `releaseDelete()` (the editor is still awaiting it); `holdGit` does the
-   * same for a git action and `releaseGit()`.
+   * The dev server: the puzzles, the writer, revisions. With `holdDeletes`,
+   * a delete takes effect at once but its reply waits for `releaseDelete()`
+   * (the editor is still awaiting it); `holdRestore` does the same for a
+   * restore and `releaseRestore()`.
    */
-  function fakeDevServer({ holdDeletes = false, holdGit = false } = {}) {
+  function fakeDevServer({ holdDeletes = false, holdRestore = false } = {}) {
     return async (url, { method = 'GET', body } = {}) => {
       if (url === '/puzzles/manifest.json') {
         const puzzles = Object.values(disk).map(({ id, name, difficulty }) => ({
@@ -2418,6 +2488,29 @@ describe('EditorApp writes each edit to its own puzzle', () => {
       const file = url.match(/^\/puzzles\/(.+)\.json$/);
       if (file) {
         return disk[file[1]] ? reply(copy(disk[file[1]])) : { ok: false, statusText: 'Not Found' };
+      }
+      if (url === '/api/sync') return reply({ enabled: true, state: 'ok', failure: 0 });
+      const [, rid, rev, restore] =
+        url.match(/^\/api\/puzzles\/([^/]+)\/revisions(?:\/(\d+)(\/restore)?)?$/) || [];
+      if (rid && !rev) {
+        const list = (revisions[rid] || []).map((r) => ({
+          id: r.id,
+          createdAt: 0,
+          reason: 'save',
+          name: r.json.name,
+        }));
+        return reply({ revisions: list.reverse() });
+      }
+      if (rid && restore) {
+        log.push(`restore ${rid} ${rev}`);
+        const { json } = revisions[rid].find((r) => r.id === Number(rev));
+        revisions[rid].push({ id: revisions[rid].length + 1, json: copy(disk[rid]) });
+        disk[rid] = copy(json);
+        const answer = reply({ ok: true, puzzle: copy(json) });
+        if (!holdRestore) return answer;
+        return new Promise((resolve) => {
+          releaseRestore = () => resolve(answer);
+        });
       }
       const [, id] = url.match(/^\/api\/puzzles\/(.+)$/) || [];
       if (id && method === 'POST') {
@@ -2433,21 +2526,7 @@ describe('EditorApp writes each edit to its own puzzle', () => {
           releaseDelete = () => resolve(reply({ ok: true }));
         });
       }
-      if (url === '/api/git/status') {
-        return reply({ ok: true, branch: 'main', changedCount: 1, files: [], ahead: 0 });
-      }
-      const action = url.replace('/api/git/', '');
-      log.push(`git ${action}`);
-      let nothing = false;
-      if (action === 'revert') {
-        nothing = JSON.stringify(disk) === JSON.stringify(head);
-        if (!nothing) [stash, disk] = [disk, copy(head)];
-      }
-      if (action === 'unrevert') disk = stash;
-      if (!holdGit) return reply({ ok: true, nothing });
-      return new Promise((resolve) => {
-        releaseGit = () => resolve(reply({ ok: true, nothing }));
-      });
+      return { ok: false, statusText: 'Not Found', json: async () => ({}) };
     };
   }
 
@@ -2458,9 +2537,8 @@ describe('EditorApp writes each edit to its own puzzle', () => {
     select.dispatchEvent(new Event('change'));
   }
 
-  const gitButton = (label) =>
-    [...document.querySelectorAll('#git-panel button')].find((b) => b.textContent === label);
-  const gitStatusText = () => document.querySelector('#git-panel .git-status').textContent;
+  const historyItems = () => [...document.querySelectorAll('#history-panel .history-item')];
+  const historyStatus = () => document.querySelector('#history-panel .history-status').textContent;
   const pressCmdZ = () =>
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true }));
 
@@ -2468,18 +2546,18 @@ describe('EditorApp writes each edit to its own puzzle', () => {
     global.fetch = jest.fn(server);
     app = new EditorApp();
     app.init();
-    await jest.advanceTimersByTimeAsync(0); // the picker's list and the git panel's status
+    await jest.advanceTimersByTimeAsync(0); // the picker's list and the history
     await app.puzzlePicker.open(id);
   }
 
   beforeEach(() => {
     setupEditorDOM();
-    head = { a: puzzle('a'), b: puzzle('b') };
-    disk = copy(head);
-    stash = null;
+    disk = { a: puzzle('a'), b: puzzle('b') };
+    // a's one revision: the state before it was renamed
+    revisions = { a: [{ id: 1, json: { ...puzzle('a'), name: 'Old A', tempo: 80 } }] };
     log = [];
     releaseDelete = null;
-    releaseGit = null;
+    releaseRestore = null;
     jest.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
   });
 
@@ -3016,106 +3094,52 @@ describe('EditorApp writes each edit to its own puzzle', () => {
     expect(disk['fresh-start']).toMatchObject({ name: 'Fresh Start' });
   });
 
-  it.each([['Commit'], ['Pull'], ['Revert']])(
-    '%s waits for the last edit to be written, and nothing is written after it',
-    async (label) => {
-      await openEditorOn('a');
-      document.querySelector('.git-message').value = 'Slower';
-
-      app.undoManager.setMetadata({ tempo: 99 });
-      gitButton(label).click();
-      await jest.advanceTimersByTimeAsync(1000);
-
-      expect(log).toEqual(['write a', `git ${label.toLowerCase()}`]);
-    }
-  );
-
-  it.each([
-    ['fires while git runs', 1000],
-    ['is still pending when git is done', 100],
-  ])('Revert reverts an edit made while it runs too (its autosave %s)', async (_, msAfterEdit) => {
-    await openEditorOn('a', fakeDevServer({ holdGit: true }));
-    app.undoManager.setMetadata({ tempo: 99 });
-    gitButton('Revert').click();
+  it('lists the open puzzle’s revisions, and another puzzle’s once it opens', async () => {
+    await openEditorOn('a');
     await jest.advanceTimersByTimeAsync(0);
-    expect(log).toEqual(['write a', 'git revert']); // the stash is taken; its reply is out
+    expect(historyItems().map((b) => b.textContent)).toEqual([
+      expect.stringMatching(/ · autosave · Old A$/),
+    ]);
 
-    app.undoManager.setMetadata({ tempo: 98 });
-    await jest.advanceTimersByTimeAsync(msAfterEdit);
-    releaseGit();
-    await jest.advanceTimersByTimeAsync(1000);
-
-    expect(log).toEqual(['write a', 'git revert']); // nothing re-dirties the reverted file
-    expect(disk.a).toEqual(head.a);
-    expect(app.undoManager.getMetadata().tempo).toBe(120);
-    expect(gitStatusText()).toBe('Reverted — ⌘Z to restore');
+    await app.puzzlePicker.open('b');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(historyItems()).toEqual([]);
+    expect(historyStatus()).toBe('No earlier versions yet');
   });
 
-  it('saves an edit made while a Revert that found nothing to revert ran', async () => {
-    await openEditorOn('a', fakeDevServer({ holdGit: true }));
-    gitButton('Revert').click();
+  it('restores a revision as one undoable edit, after the last edit is written', async () => {
+    await openEditorOn('a');
     await jest.advanceTimersByTimeAsync(0);
-
-    app.undoManager.setMetadata({ tempo: 98 });
-    releaseGit();
-    await jest.advanceTimersByTimeAsync(1000);
-
-    expect(log).toEqual(['git revert', 'write a']);
-    expect(disk.a.tempo).toBe(98);
-  });
-
-  it('⌘Z after Revert restores the edits; an edit made while it runs is not written over them', async () => {
-    await openEditorOn('a', fakeDevServer({ holdGit: true }));
     app.undoManager.setMetadata({ tempo: 99 });
-    gitButton('Revert').click();
-    await jest.advanceTimersByTimeAsync(0);
-    releaseGit();
+
+    historyItems()[0].click();
     await jest.advanceTimersByTimeAsync(1000);
+
+    expect(log.slice(0, 2)).toEqual(['write a', 'restore a 1']);
+    expect(app.undoManager.getMetadata()).toMatchObject({ name: 'Old A', tempo: 80 });
+    expect(disk.a).toMatchObject({ name: 'Old A', tempo: 80 });
+    expect(historyStatus()).toMatch(/^Restored .* — ⌘Z to undo$/);
+    // The edit it replaced is the newest revision now
+    expect(historyItems()).toHaveLength(2);
 
     pressCmdZ();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(app.undoManager.getMetadata()).toMatchObject({ name: 'A', tempo: 99 });
+    expect(disk.a).toMatchObject({ name: 'A', tempo: 99 });
+  });
+
+  it('restores into the editor only while the puzzle is still open', async () => {
+    await openEditorOn('a', fakeDevServer({ holdRestore: true }));
     await jest.advanceTimersByTimeAsync(0);
-    expect(log).toEqual(['write a', 'git revert', 'git unrevert']); // its reply is out
-    app.undoManager.setMetadata({ tempo: 98 });
-    await jest.advanceTimersByTimeAsync(1000);
-    releaseGit();
-    await jest.advanceTimersByTimeAsync(1000);
+    historyItems()[0].click();
+    await jest.advanceTimersByTimeAsync(0);
+    await app.puzzlePicker.open('b');
 
-    expect(log).toEqual(['write a', 'git revert', 'git unrevert']);
-    expect(disk.a.tempo).toBe(99);
-    expect(app.undoManager.getMetadata().tempo).toBe(99);
-    expect(gitStatusText()).toBe('Restored reverted edits');
-  });
-
-  it.each([
-    ['Commit', 'Committed'],
-    ['Revert', 'Reverted — ⌘Z to restore'],
-  ])('%s’s result stays up through a later write git sees no change from', async (label, text) => {
-    await openEditorOn('a');
-    document.querySelector('.git-message').value = 'Slower';
-    app.undoManager.setMetadata({ tempo: 99 });
-    gitButton(label).click();
-    await jest.advanceTimersByTimeAsync(1000);
-    expect(gitStatusText()).toBe(text);
-
-    await savePuzzleJsonToRepo(copy(disk.b)); // e.g. a link partner's file, rewritten as it was
+    releaseRestore();
     await jest.advanceTimersByTimeAsync(1000);
 
-    expect(gitStatusText()).toBe(text);
-  });
-
-  it('takes down "⌘Z to restore" once an edit retires the restore', async () => {
-    await openEditorOn('a');
-    app.undoManager.setMetadata({ tempo: 99 });
-    gitButton('Revert').click();
-    await jest.advanceTimersByTimeAsync(1000);
-
-    app.undoManager.setMetadata({ tempo: 98 });
-    await jest.advanceTimersByTimeAsync(1000); // its save lands; git reads as it did
-
-    expect(gitStatusText()).toBe('main · 1 puzzle file changed');
-    pressCmdZ(); // a model undo now, not a restore
-    await jest.advanceTimersByTimeAsync(1000);
-    expect(log).not.toContain('git unrevert');
+    expect(app.undoManager.getMetadata().id).toBe('b');
+    expect(app.undoManager.canUndo()).toBe(false);
   });
 
   it('keeps a just-edited puzzle deleted: nothing writes it back', async () => {

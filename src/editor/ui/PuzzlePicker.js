@@ -59,7 +59,7 @@ export default class PuzzlePicker {
     this._deleteBtn = document.createElement('button');
     this._deleteBtn.className = 'delete-btn puzzle-delete-btn';
     this._deleteBtn.textContent = 'Delete';
-    this._deleteBtn.title = 'Delete this puzzle from the repo';
+    this._deleteBtn.title = 'Delete this puzzle (the database keeps a copy to restore)';
     this._deleteBtn.onclick = () => this._deleteSelected();
     row.appendChild(this._deleteBtn);
 
@@ -133,7 +133,7 @@ export default class PuzzlePicker {
     const name = entry ? entry.name : id;
     // eslint-disable-next-line no-alert
     const ok = window.confirm(
-      `Delete "${name}" (${id}.json)? This removes the file from the repo and cannot be undone.`
+      `Delete "${name}" (${id})? It leaves the puzzle list; bring it back with: node scripts/puzzles.mjs restore ${id}`
     );
     if (!ok) return;
     try {

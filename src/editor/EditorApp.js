@@ -21,7 +21,8 @@ import { playBlockers } from 'editor/model/PuzzleValidator';
 import PuzzlePicker from 'editor/ui/PuzzlePicker';
 import WorldOverview from 'editor/ui/WorldOverview';
 import EditorToolbar from 'editor/ui/EditorToolbar';
-import GitPanel from 'editor/ui/GitPanel';
+import HistoryPanel from 'editor/ui/HistoryPanel';
+import SyncWarning from 'editor/ui/SyncWarning';
 import ContextMenu from 'editor/ui/ContextMenu';
 import SongEditorModal from 'editor/ui/SongEditorModal';
 import { saveSession, loadSession, clearSession } from 'editor/io/sessionPersistence';
@@ -30,8 +31,8 @@ import {
   listRepoPuzzles,
   loadRepoPuzzle,
   onRepoWrite,
+  restoreRevision,
 } from 'editor/io/repoPersistence';
-import { gitCommit, gitPull, gitPush, gitRevert, gitUnrevert } from 'editor/io/gitControls';
 import {
   createLink,
   clearLink,
@@ -87,10 +88,6 @@ export default class EditorApp {
     this._frameId = null; // pending on-demand render frame
     this._lookCalm = false; // the pending frame is only the game look's calm motion
     this._dirty = false;
-    // One-shot flag: set after a git revert so the next Cmd-Z restores the
-    // reverted puzzle edits (git stash pop) instead of doing a model undo.
-    // Any model mutation clears it (see the setOnChange hook).
-    this._pendingUnrevert = false;
     // The floor range being built while ✕ / Enter is held on a cell with no
     // floor (floor only): { anchor: {x,z}, elevation }; else null
     this._floorRange = null;
@@ -100,9 +97,6 @@ export default class EditorApp {
     this._validationTimer = null;
     this._autoSaveTimer = null;
     this._repoSaves = new Set(); // autosave writes still in flight
-    // { edited } while git rewrites the puzzle files under the open model:
-    // autosave is held, not scheduled (see _rewriteFilesWithGit); else null
-    this._autoSaveHold = null;
     // Bumped each time a load replaces the model: a save that lands under a
     // newer generation was written for a puzzle that is no longer open.
     this._modelGeneration = 0;
@@ -236,17 +230,15 @@ export default class EditorApp {
       onOpenPuzzle: (id) => this.puzzlePicker.open(id),
       getCurrentPuzzleId: () => this.undoManager.getMetadata().id,
     });
-    this.gitPanel = new GitPanel(document.getElementById('git-panel'), {
-      onCommit: (message) => this._gitCommit(message),
-      onPull: () => this._gitPull(),
-      onPush: () => this._gitPush(),
-      onRevert: () => this._gitRevert(),
+    this.historyPanel = new HistoryPanel(document.getElementById('history-panel'), {
+      getPuzzleId: () => (this._puzzleCommitted ? this.undoManager.getMetadata().id : ''),
+      onRestore: (revision) => this._restoreRevision(revision),
     });
-    // Git status changes when a puzzle file does, so re-read it once each
-    // write lands (autosave, a link partner's file, a delete) — never per
-    // edit, which spawned git on every keystroke and read the tree before
-    // the autosave had written it.
-    this._stopGitRefresh = onRepoWrite(() => this.gitPanel.refresh());
+    // The open puzzle's revisions change only when a write lands (autosave,
+    // a link partner, a delete, a restore): re-read them then, never per edit
+    this._stopHistoryRefresh = onRepoWrite(() => this.historyPanel.refresh());
+    // Up while the dev server can't back the puzzles up to the Pi
+    this.syncWarning = new SyncWarning(document.getElementById('editor-viewport'));
     this.entityDragger = new EntityDragger(
       this.scene,
       this.camera,
@@ -261,13 +253,7 @@ export default class EditorApp {
     // a level replaces the model directly and bypasses this, so it does
     // not immediately write back.
     this.undoManager.setOnChange(() => {
-      // A real edit lands: the pending "Cmd-Z restores the revert" one-shot no
-      // longer applies (autosave has re-diverged the file from HEAD anyway),
-      // nor does the git panel's "⌘Z to restore".
-      if (this._pendingUnrevert) {
-        this._pendingUnrevert = false;
-        this.gitPanel.clearNote();
-      }
+      if (this.historyPanel) this.historyPanel.clearNote(); // a restore's "⌘Z to undo" is stale
       this._syncTileSlabs();
       this._syncGameLook();
       this._refreshRangeIndicator();
@@ -579,10 +565,6 @@ export default class EditorApp {
   _scheduleAutoSave() {
     clearTimeout(this._autoSaveTimer);
     this._autoSaveTimer = null;
-    if (this._autoSaveHold) {
-      this._autoSaveHold.edited = true;
-      return;
-    }
     this._autoSaveTimer = setTimeout(() => this._autoSave(), 500);
   }
 
@@ -617,7 +599,7 @@ export default class EditorApp {
   /**
    * Flush the pending autosave and wait until every autosave write has
    * landed, so what runs next reads or rewrites the files as the editor last
-   * left them (git; the picker reading a puzzle back or deleting one).
+   * left them (a restore; the picker reading a puzzle back or deleting one).
    */
   async _settleAutoSave() {
     this._flushAutoSave();
@@ -640,7 +622,10 @@ export default class EditorApp {
     this.toolbar.setStatus('saving');
     try {
       const written = await savePuzzleToRepo(this.undoManager);
-      if (written && stillOpen()) this._puzzleCommitted = true;
+      if (written && stillOpen() && !this._puzzleCommitted) {
+        this._puzzleCommitted = true;
+        this.historyPanel.refresh(); // it has a history now
+      }
       // A newly-created id won't be in the dropdown yet; refresh to add it.
       if (written && !this.puzzlePicker.hasLevel(id)) await this.puzzlePicker.refresh();
       if (!stillOpen()) {
@@ -737,7 +722,7 @@ export default class EditorApp {
 
   _applyRestoredModel(importedModel) {
     // Every path that replaces the model comes through here (picker, world
-    // map, new puzzle, git reloads, session restore): the old model's
+    // map, new puzzle, session restore): the old model's
     // pending edit is written first, for the old model.
     this._flushAutoSave();
     this._modelGeneration += 1;
@@ -757,6 +742,7 @@ export default class EditorApp {
       this.puzzlePicker.setSelected(id || '', name);
     }
     this._scheduleValidation();
+    if (this.historyPanel) this.historyPanel.refresh(); // another puzzle's history
     this._requestFrame(); // a fresh model rebuilt the scene — draw it
   }
 
@@ -1488,99 +1474,28 @@ export default class EditorApp {
     this._requestFrame();
   }
 
-  // --- Git controls (dev-only; see ui/GitPanel.js + io/gitControls.js) ---
-  // Each one that reads or rewrites the puzzle files waits for the last
-  // edit's autosave to land first, so git works on the files as edited.
-
-  /** Commit the staged puzzle files. Throws (surfaced by GitPanel) on failure. */
-  async _gitCommit(message) {
-    await this._settleAutoSave();
-    const result = await gitCommit(message);
-    return result.summary || 'Committed';
-  }
-
-  /** Pull (whole repo), then reload the open puzzle in case it changed. */
-  async _gitPull() {
-    await this._settleAutoSave();
-    const result = await gitPull();
-    await this._reloadCurrentPuzzleFromDisk();
-    return result.summary || 'Pulled';
-  }
-
-  /** Push (whole repo). Reports git's actual result (ref update or no-op). */
-  async _gitPush() {
-    const result = await gitPush();
-    return result.summary || 'Pushed';
-  }
+  // --- History (dev-only; see ui/HistoryPanel.js) ---
 
   /**
-   * Discard uncommitted puzzle edits (stashed, so it's undoable), reload the
-   * open puzzle from the reverted files, and arm the one-shot Cmd-Z restore.
+   * Restore a revision of the open puzzle as an ordinary undoable edit. The
+   * last edit lands first (the database keeps it as the revision before the
+   * restore); then the database takes the revision (server/puzzleStore.js
+   * `restore`) and the model takes it as one undo step, which autosaves the
+   * same document back (a no-op write). ⌘Z brings the edit back, and its
+   * autosave writes it back too.
+   * @param {{id: number}} revision
    */
-  async _gitRevert() {
-    const reverted = await this._rewriteFilesWithGit(async () => !(await gitRevert()).nothing);
-    if (!reverted) return 'Nothing to revert';
-    this._pendingUnrevert = true;
-    return 'Reverted — ⌘Z to restore';
-  }
-
-  /** Restore the last reverted puzzle edits (git stash pop) and reload. */
-  async _gitUnrevert() {
-    this._pendingUnrevert = false;
-    try {
-      await this._rewriteFilesWithGit(async () => {
-        await gitUnrevert();
-        return true;
-      });
-      if (this.gitPanel) await this.gitPanel.showResult('Restored reverted edits');
-    } catch (err) {
-      if (this.gitPanel) await this.gitPanel.showResult(err.message || String(err), true);
-    }
-  }
-
-  /**
-   * Run `op`, a git op that rewrites the puzzle files under the open model,
-   * and reload the open puzzle from them if it resolves true (false: it
-   * changed nothing). The last edit is written first, so git works on it (a
-   * revert's stash holds it, or ⌘Z couldn't bring it back). Autosave is held
-   * for any later edit until the reload: it is to the model git is
-   * replacing, and written back it would undo git's change to the open
-   * puzzle (re-dirty what a revert reverted, overwrite what ⌘Z restored) and
-   * be read straight back by the reload. It goes with that model; if git
-   * changed nothing, or failed, it is saved as usual.
-   * @param {() => Promise<boolean>} op
-   * @returns {Promise<boolean>} whether the files were rewritten
-   */
-  async _rewriteFilesWithGit(op) {
-    const hold = { edited: false };
-    this._autoSaveHold = hold;
-    let rewritten = false;
-    try {
-      await this._settleAutoSave();
-      rewritten = await op();
-      if (rewritten) await this._reloadCurrentPuzzleFromDisk();
-      return rewritten;
-    } finally {
-      this._autoSaveHold = null;
-      if (hold.edited && !rewritten) this._scheduleAutoSave();
-    }
-  }
-
-  /**
-   * Re-read the open puzzle from disk after a git op changed the files.
-   * Refreshes the picker's manifest list first (files may have appeared or
-   * vanished); if the open puzzle's file is gone (e.g. a new puzzle reverted
-   * away), drops to a fresh, unsaved puzzle.
-   */
-  async _reloadCurrentPuzzleFromDisk() {
+  async _restoreRevision(revision) {
     const { id } = this.undoManager.getMetadata();
-    await this.puzzlePicker.refresh(id);
-    if (id && this.puzzlePicker.hasLevel(id)) {
-      await this.puzzlePicker.open(id);
-    } else if (id) {
-      this._puzzleCommitted = false;
-      this._applyRestoredModel(new EditorPuzzleModel());
-    }
+    if (!id || !this._puzzleCommitted) throw new Error('Nothing saved to restore');
+    await this._settleAutoSave();
+    const json = await restoreRevision(id, revision.id);
+    if (this.undoManager.getMetadata().id !== id) return; // another puzzle opened meanwhile
+    this.undoManager.replaceModelUndoable(importPuzzle(json).model);
+    this._afterUndoRedo();
+    this.selectionManager.deselect();
+    this._requestFrame();
+    await this.puzzlePicker.refresh(id); // its name may be the revision's
   }
 
   _setupRenderer() {
@@ -2343,12 +2258,6 @@ export default class EditorApp {
       // Undo / redo work regardless of focus (before the text-field guard).
       if ((e.metaKey || e.ctrlKey) && key.toLowerCase() === 'z') {
         e.preventDefault();
-        // A just-performed git revert takes priority: plain Cmd-Z restores the
-        // reverted puzzle edits (git stash pop) rather than a model undo.
-        if (!e.shiftKey && this._pendingUnrevert) {
-          this._gitUnrevert();
-          return;
-        }
         if (e.shiftKey) this._redo();
         else this._undo();
         return;
@@ -2617,7 +2526,8 @@ export default class EditorApp {
     clearTimeout(this._validationTimer);
     clearTimeout(this._autoSaveTimer);
     clearTimeout(this._toastTimer);
-    if (this._stopGitRefresh) this._stopGitRefresh();
+    if (this._stopHistoryRefresh) this._stopHistoryRefresh();
+    if (this.syncWarning) this.syncWarning.dispose();
     this.songEditorModal.dispose();
     this.audition.dispose();
     this.worldOverview.dispose();

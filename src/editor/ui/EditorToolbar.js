@@ -196,7 +196,7 @@ export default class EditorToolbar {
       idle: ['', ''],
       dirty: ['save-dirty', 'Unsaved changes'],
       saving: ['save-saving', 'Saving…'],
-      saved: ['save-saved', 'Saved to repo'],
+      saved: ['save-saved', 'Saved'],
       unnamed: ['save-dirty', 'Add a name to save'],
       error: ['save-error', detail ? `Save failed: ${detail}` : 'Save failed'],
     };
