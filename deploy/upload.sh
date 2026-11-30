@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 #
-# Upload a staged build (deploy/build-poc.mjs output) to the web root without
+# Upload a staged build (deploy/build-stage.mjs output) to the web root without
 # breaking a page that is mid-load or holding the previous index.html: every
-# file it names is still there.
+# file it names is still there. NEVER touches the web root's puzzles/: those
+# are published separately (deploy/publish.sh), so every pass excludes it
+# (rsync leaves excluded paths alone, deletions included).
 #
 #   1. New hashed assets, deleting nothing.
-#   2. New and changed unhashed files (the puzzles), except index.html(.gz).
+#   2. New and changed unhashed files, except index.html(.gz).
 #   3. Record the previous deploy's assets and this one's (.deploy-assets) on
 #      the server: from here either build's page may be live, so a deploy
 #      that stops short of 5 leaves both for the next one to keep.
@@ -41,8 +43,8 @@ echo "==> 1/6 New hashed assets"
 rsync -rlpvz --ignore-existing "${STAGE}/assets/" "${DEST}/assets/"
 
 echo "==> 2/6 Unhashed files"
-rsync -rlpvz --checksum --exclude=/assets/ --exclude="/${LIST}" --exclude='/index.html*' \
-  "${STAGE}/" "${DEST}/"
+rsync -rlpvz --checksum --exclude=/assets/ --exclude=/puzzles/ --exclude="/${LIST}" \
+  --exclude='/index.html*' "${STAGE}/" "${DEST}/"
 
 echo "==> 3/6 Record the previous deploy's assets and this one's"
 # No record yet: write none, so if this deploy stops, the next one prunes
@@ -53,8 +55,8 @@ if [ -s "$PREVIOUS" ]; then
 fi
 
 echo "==> 4/6 index.html, then stale unhashed files"
-rsync -rlpvz --checksum --delete-after --exclude=/assets/ --exclude="/${LIST}" \
-  "${STAGE}/" "${DEST}/"
+rsync -rlpvz --checksum --delete-after --exclude=/assets/ --exclude=/puzzles/ \
+  --exclude="/${LIST}" "${STAGE}/" "${DEST}/"
 
 echo "==> 5/6 Record this deploy's assets"
 rsync -q --checksum "${STAGE}/${LIST}" "${DEST}/${LIST}"

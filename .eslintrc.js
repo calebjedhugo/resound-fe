@@ -91,7 +91,8 @@ module.exports = {
       },
     ],
   },
-  // The staged POC build (deploy/build-poc.mjs) is minified output, like dist/
-  ignorePatterns: ['deploy/dist-poc/'],
+  // The staged build (deploy/build-stage.mjs) is minified output, like dist/
+  // (dist-poc/: the old stage's output, if a checkout still has one)
+  ignorePatterns: ['deploy/dist-stage/', 'deploy/dist-poc/'],
   root: true,
 };

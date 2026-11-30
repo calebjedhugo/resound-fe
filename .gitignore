@@ -1,5 +1,6 @@
 node_modules
 dist
 deploy/dist-poc
+deploy/dist-stage
 .dev-server
 data/

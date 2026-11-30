@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
-# Deploy the POC build of Resound to https://resound.calebhugo.com
+# Deploy the game's code to https://resound.calebhugo.com (the puzzles are
+# published separately: deploy/publish.sh <entry>; this never touches them)
 #
 #   1. Production build of the game alone     -> dist/
-#   2. Stage POC-only artifact                -> deploy/dist-poc/
+#   2. Stage it (no puzzles)                  -> deploy/dist-stage/
 #   3. Upload to the Pi web root, served by nginx behind the calebhugo tunnel
 #      (deploy/upload.sh: assets first, index.html last, the previous
 #      deploy's assets kept for pages loaded before this one)
@@ -24,10 +25,10 @@ cd "$REPO"
 echo "==> Building the game (no editor)"
 RESOUND_BUILD=game npm run build
 
-echo "==> Staging POC-only artifact"
-node deploy/build-poc.mjs
+echo "==> Staging the game"
+node deploy/build-stage.mjs
 
 echo "==> Deploying to ${PI_HOST}:${WEBROOT}"
-deploy/upload.sh deploy/dist-poc "${PI_HOST}:${WEBROOT}"
+deploy/upload.sh deploy/dist-stage "${PI_HOST}:${WEBROOT}"
 
 echo "==> Done. Live at https://resound.calebhugo.com"

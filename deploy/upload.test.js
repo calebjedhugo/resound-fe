@@ -1,10 +1,11 @@
 /**
  * deploy/upload.sh, run against a local web root (rsync treats one like the
  * Pi's): a deploy never takes away a file the page before it still needs.
- * New assets and puzzles land before index.html changes, the previous
- * deploy's assets stay, and only older ones are pruned. Re-running a deploy
- * is harmless, a deploy that stopped once its index.html was live still gets
- * its assets kept, and unchanged files keep their ETags.
+ * New assets and unhashed files land before index.html changes, the
+ * previous deploy's assets stay, and only older ones are pruned. Re-running
+ * a deploy is harmless, a deploy that stopped once its index.html was live
+ * still gets its assets kept, and unchanged files keep their ETags. The web
+ * root's puzzles/ (deploy/publish.sh's) is never touched.
  */
 import { execFileSync } from 'child_process';
 import fs from 'fs';
@@ -17,15 +18,24 @@ const LONG_AGO = new Date('2020-01-01T00:00:00Z');
 let tmp;
 let root; // The web root
 
-/** A staged build as build-poc.mjs leaves one: assets, puzzles, index.html, the asset list. */
-function stage(name, { assets, puzzles = { 'poc-a.json': '{"id":"poc-a"}' } }) {
+/**
+ * A staged build as build-stage.mjs leaves one: assets, unhashed files (a
+ * favicon), index.html, the asset list. `puzzles` puts a puzzles/ dir in it
+ * too (the stage never has one; the upload must ignore it anyway).
+ */
+function stage(name, { assets, files = { 'favicon.svg': '<svg/>' }, puzzles = null }) {
   const dir = path.join(tmp, name);
   fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'puzzles'));
   assets.forEach((file) => fs.writeFileSync(path.join(dir, 'assets', file), `// ${file}`));
-  Object.entries(puzzles).forEach(([file, json]) => {
-    fs.writeFileSync(path.join(dir, 'puzzles', file), json);
+  Object.entries(files).forEach(([file, text]) => {
+    fs.writeFileSync(path.join(dir, file), text);
   });
+  if (puzzles) {
+    fs.mkdirSync(path.join(dir, 'puzzles'));
+    Object.entries(puzzles).forEach(([file, json]) => {
+      fs.writeFileSync(path.join(dir, 'puzzles', file), json);
+    });
+  }
   const scripts = assets.map((file) => `<script src="/assets/${file}"></script>`);
   fs.writeFileSync(path.join(dir, 'index.html'), scripts.join('\n'));
   fs.writeFileSync(path.join(dir, '.deploy-assets'), `${[...assets].sort().join('\n')}\n`);
@@ -81,14 +91,14 @@ describe('Uploading a deploy', () => {
     expect(served('assets')).toEqual(['main-1.js', 'three-a.js']);
   });
 
-  it('puts the new assets and puzzles in place before index.html changes', () => {
+  it('puts the new assets and unhashed files in place before index.html changes', () => {
     deploy(stage('v1', V1));
-    deploy(stage('v2', { ...V2, puzzles: { 'poc-a.json': '{"id":"poc-a","v":2}' } }));
+    deploy(stage('v2', { ...V2, files: { 'favicon.svg': '<svg v="2"/>' } }));
 
     const changed = (file) => fs.statSync(servedFile(file)).ctimeMs;
     const index = changed('index.html');
     expect(changed('assets/main-2.js')).toBeLessThan(index);
-    expect(changed('puzzles/poc-a.json')).toBeLessThan(index);
+    expect(changed('favicon.svg')).toBeLessThan(index);
   });
 
   it("keeps the previous deploy's assets", () => {
@@ -123,20 +133,44 @@ describe('Uploading a deploy', () => {
     expect(served('assets')).toEqual(['main-0.js', 'main-1.js', 'three-a.js']);
   });
 
-  it('removes puzzles the new build dropped', () => {
-    deploy(stage('v1', { ...V1, puzzles: { 'poc-a.json': '{}', 'poc-b.json': '{}' } }));
-    deploy(stage('v2', { ...V2, puzzles: { 'poc-a.json': '{}' } }));
+  it('removes unhashed files the new build dropped', () => {
+    deploy(stage('v1', { ...V1, files: { 'favicon.svg': '<svg/>', 'old.txt': 'old' } }));
+    deploy(stage('v2', V2));
 
-    expect(served('puzzles')).toEqual(['poc-a.json']);
+    expect(fs.existsSync(servedFile('old.txt'))).toBe(false);
+    expect(fs.existsSync(servedFile('favicon.svg'))).toBe(true);
   });
 
   it('leaves an unchanged file untouched, so its ETag survives', () => {
     deploy(stage('v1', V1));
-    fs.utimesSync(servedFile('puzzles/poc-a.json'), LONG_AGO, LONG_AGO);
+    fs.utimesSync(servedFile('favicon.svg'), LONG_AGO, LONG_AGO);
 
     deploy(stage('v2', V2));
 
-    expect(fs.statSync(servedFile('puzzles/poc-a.json')).mtime).toEqual(LONG_AGO);
+    expect(fs.statSync(servedFile('favicon.svg')).mtime).toEqual(LONG_AGO);
+  });
+
+  it("never touches the web root's published puzzles, whatever the stage holds", () => {
+    const published = path.join(root, 'puzzles');
+    fs.mkdirSync(published);
+    ['manifest.json', 'poc-a.json', 'poc-a.json.gz', 'preload.js'].forEach((file) => {
+      fs.writeFileSync(path.join(published, file), `published ${file}`);
+      fs.utimesSync(path.join(published, file), LONG_AGO, LONG_AGO);
+    });
+
+    deploy(stage('v1', V1)); // no puzzles/ at all: the delete pass must spare it
+    deploy(stage('v2', { ...V2, puzzles: { 'poc-a.json': '{"stale":true}', 'new.json': '{}' } }));
+
+    expect(served('puzzles')).toEqual([
+      'manifest.json',
+      'poc-a.json',
+      'poc-a.json.gz',
+      'preload.js',
+    ]);
+    served('puzzles').forEach((file) => {
+      expect(fs.readFileSync(path.join(published, file), 'utf8')).toBe(`published ${file}`);
+      expect(fs.statSync(path.join(published, file)).mtime).toEqual(LONG_AGO);
+    });
   });
 });
 

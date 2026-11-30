@@ -1,4 +1,4 @@
-// Generates public/puzzles/the-lure.json — the wordless "lure" intro level.
+// Generates the level `the-lure` — the wordless "lure" intro level.
 //
 // Teaches, in ONE puzzle and with NO words, that HARMONY MOVES CREATURES and
 // that it is RELATIONAL — the same played note does opposite things depending
@@ -45,8 +45,10 @@
 //   elevation and no one-way trap anywhere.
 //
 // See DESIGN.md ("Onboarding") and ROADMAP.md ("Onboarding & Open-World
-// Direction"). Edit this generator and rerun; do NOT hand-edit the JSON:
-//   node puzzles/gen-lure.js public/puzzles/the-lure.json
+// Direction"). Edit this generator and rerun; do NOT hand-edit the JSON. It
+// writes the file given; import that into the puzzle database:
+//   node puzzles/gen-lure.js /tmp/the-lure.json &&
+//     node scripts/puzzles.mjs import /tmp/the-lure.json
 const fs = require('fs');
 
 const WORLD_SCALE = 3;

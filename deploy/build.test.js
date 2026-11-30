@@ -10,9 +10,11 @@
  * game script could run).
  *
  * The deploy builds the game alone (RESOUND_BUILD=game, as deploy.sh runs
- * it), and the POC stage (build-poc.mjs) ships it precompressed for nginx's
- * gzip_static, its page preloading the boot's JSON, with the asset list
- * deploy/upload.sh prunes by.
+ * it), and the stage (build-stage.mjs) ships it precompressed for nginx's
+ * gzip_static, with no puzzles (deploy/publish.sh publishes those), its page
+ * preloading the boot's JSON through the published /puzzles/preload.js, with
+ * the asset list deploy/upload.sh prunes by. What the page preloads, against
+ * what the boot fetches, is pinned by deploy/publish.test.js.
  *
  * Runs four real Vite builds (deploy/__tests__/viteBuild.mjs).
  */
@@ -20,32 +22,10 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import vm from 'vm';
 import zlib from 'zlib';
-import PortalManager from 'core/PortalManager';
-import PuzzleLoader from 'core/PuzzleLoader';
 
 const ROOT = path.resolve(__dirname, '..');
 const BUILD_TIMEOUT_MS = 120000;
-
-// The levels the POC stage ships (build-poc.mjs keeps the manifest's `poc-*`
-// entries): two portal-linked test areas, seeded into each build's puzzles
-// beside the real ones, so the stage is tested whatever levels public/ holds
-const FIXTURES = path.join(ROOT, 'src/__tests__/fixtures/puzzles');
-const POC_LEVELS = ['poc-a', 'poc-b'];
-const asPoc = (json) => json.replace(/"(portal-[ab])"/g, (_, id) => `"poc-${id.slice(-1)}"`);
-
-function seedPocLevels(buildDir) {
-  const puzzles = path.join(buildDir, 'puzzles');
-  for (const id of POC_LEVELS) {
-    const source = fs.readFileSync(path.join(FIXTURES, `portal-${id.slice(-1)}.json`), 'utf8');
-    fs.writeFileSync(path.join(puzzles, `${id}.json`), asPoc(source));
-  }
-  const manifestFile = path.join(puzzles, 'manifest.json');
-  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-  manifest.puzzles.unshift(...POC_LEVELS.map((id) => ({ id, name: id, difficulty: 1 })));
-  fs.writeFileSync(manifestFile, JSON.stringify(manifest));
-}
 
 let tmp;
 let full; // npm run build: game + editor
@@ -62,9 +42,9 @@ function viteBuild(outDir, { tune = false, reorder = false, gameOnly = false } =
   return JSON.parse(execFileSync(process.execPath, args, { cwd: ROOT, env }));
 }
 
-const stagePoc = (build, out) =>
+const stageBuild = (build, out) =>
   execFileSync(process.execPath, [
-    path.join(__dirname, 'build-poc.mjs'),
+    path.join(__dirname, 'build-stage.mjs'),
     path.join(tmp, build),
     path.join(tmp, out),
   ]);
@@ -92,10 +72,11 @@ beforeAll(() => {
   tuned = viteBuild(path.join(tmp, 'tuned'), { tune: true });
   reordered = viteBuild(path.join(tmp, 'reordered'), { reorder: true });
   game = viteBuild(path.join(tmp, 'game'), { gameOnly: true });
-  seedPocLevels(path.join(tmp, 'game'));
-  seedPocLevels(path.join(tmp, 'full'));
-  stagePoc('game', 'poc');
-  stagePoc('full', 'poc-from-full');
+  // Whatever public/ holds, a puzzles/ in a build must not ship
+  fs.mkdirSync(path.join(tmp, 'game/puzzles'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'game/puzzles/manifest.json'), '{"puzzles":[]}');
+  stageBuild('game', 'stage');
+  stageBuild('full', 'stage-from-full');
 }, BUILD_TIMEOUT_MS);
 
 afterAll(() => {
@@ -214,125 +195,57 @@ describe("The game page's stylesheet", () => {
   });
 });
 
-describe('The POC stage', () => {
-  const poc = (...parts) => path.join(tmp, 'poc', ...parts);
+describe('The stage', () => {
+  const staged = (...parts) => path.join(tmp, 'stage', ...parts);
   const stagedFiles = () =>
-    fs.readdirSync(poc(), { recursive: true }).filter((f) => fs.statSync(poc(f)).isFile());
+    fs.readdirSync(staged(), { recursive: true }).filter((f) => fs.statSync(staged(f)).isFile());
+  const head = () => fs.readFileSync(staged('index.html'), 'utf8').split('</head>')[0];
 
   it('drops the editor from a full build', () => {
-    const staged = fs.readdirSync(path.join(tmp, 'poc-from-full'), { recursive: true });
+    const files = fs.readdirSync(path.join(tmp, 'stage-from-full'), { recursive: true });
 
-    expect(staged.filter((f) => /editor/.test(f))).toEqual([]);
+    expect(files.filter((f) => /editor/.test(f))).toEqual([]);
   });
 
-  it('ships only the POC levels', () => {
-    const { puzzles } = JSON.parse(fs.readFileSync(poc('puzzles/manifest.json'), 'utf8'));
-    const levels = fs.readdirSync(poc('puzzles')).filter((f) => f.endsWith('.json'));
-
-    expect(puzzles.every(({ id }) => id.startsWith('poc-'))).toBe(true);
-    expect(levels.sort()).toEqual(
-      ['manifest.json', ...puzzles.map(({ id }) => `${id}.json`)].sort()
-    );
+  it('ships no puzzles: the publish owns them', () => {
+    expect(fs.existsSync(staged('puzzles'))).toBe(false);
+    expect(stagedFiles().filter((f) => /\.json(\.gz)?$/.test(f))).toEqual([]);
   });
 
-  it('precompresses every page, script, stylesheet and puzzle', () => {
-    const text = stagedFiles().filter((f) => /\.(html|js|css|json)$/.test(f));
+  it('precompresses every page, script and stylesheet', () => {
+    const text = stagedFiles().filter((f) => /\.(html|js|css)$/.test(f));
 
-    expect(text.filter((f) => !fs.existsSync(poc(`${f}.gz`)))).toEqual([]);
+    expect(text.filter((f) => !fs.existsSync(staged(`${f}.gz`)))).toEqual([]);
   });
 
   it('every .gz unzips to exactly the file beside it', () => {
     const gzipped = stagedFiles().filter((f) => f.endsWith('.gz'));
     const unzipsWrong = (gz) =>
-      !zlib.gunzipSync(fs.readFileSync(poc(gz))).equals(fs.readFileSync(poc(gz.slice(0, -3))));
+      !zlib
+        .gunzipSync(fs.readFileSync(staged(gz)))
+        .equals(fs.readFileSync(staged(gz.slice(0, -3))));
 
     expect(gzipped.length).toBeGreaterThan(0);
     expect(gzipped.filter(unzipsWrong)).toEqual([]);
   });
 
-  /**
-   * main.js's boot, for a page load with this query string: a deep link's
-   * level fetched alongside the manifest and entered if the manifest lists
-   * it, else the first level; then into the world (its neighbors load).
-   * @returns {string[]} every URL it fetched
-   */
-  async function bootFetches(search) {
-    const fetched = [];
-    global.fetch = jest.fn(async (url) => {
-      fetched.push(url);
-      if (!fs.existsSync(poc(url))) return { ok: false, statusText: 'Not Found' };
-      return { ok: true, json: async () => JSON.parse(fs.readFileSync(poc(url), 'utf8')) };
-    });
-    const requested = new URLSearchParams(search).get('puzzle');
-    const requestedLoad = requested ? PuzzleLoader.load(requested) : null;
-    if (requestedLoad) requestedLoad.catch(() => {});
-    const puzzles = await PuzzleLoader.loadPuzzleList();
-    const listed = puzzles.some(({ id }) => id === requested);
-    PuzzleLoader.clearCache(); // startPuzzle: a world entry re-reads the files
-    PortalManager.enterWorld(await (listed ? requestedLoad : PuzzleLoader.load(puzzles[0].id)));
-    await jest.runAllTimersAsync();
-    PortalManager.reset();
-    delete global.fetch;
-    return fetched;
-  }
-
-  /**
-   * What the staged page preloads for a page load with this query string:
-   * its own preload links, and those its plain scripts (the game's is a
-   * module) add.
-   */
-  function pagePreloads(search) {
-    const html = fs.readFileSync(poc('index.html'), 'utf8');
-    const linked = [
-      ...html.matchAll(/<link rel="preload" href="([^"]+)" as="fetch" crossorigin>/g),
-    ].map(([, href]) => href);
-    const added = [];
-    for (const [, script] of html.matchAll(/<script src="([^"]+)"><\/script>/g)) {
-      vm.runInNewContext(fs.readFileSync(poc(script), 'utf8'), {
-        window: { location: { search } },
-        document: { createElement: () => ({}), head: { appendChild: (link) => added.push(link) } },
-        URLSearchParams,
-      });
-    }
-    // Each as the page's own links (crossorigin: anonymous)
-    expect(added).toEqual(
-      added.map(({ href }) => ({ rel: 'preload', href, as: 'fetch', crossOrigin: 'anonymous' }))
-    );
-    return [...linked, ...added.map(({ href }) => href)];
-  }
-
-  it.each([
-    ['the default boot', ''],
-    ['an empty deep link', '?puzzle='],
-    ...POC_LEVELS.map((id) => [`a deep link to ${id}`, `?puzzle=${id}`]),
-  ])('preloads exactly the JSON %s fetches, each once', async (_, search) => {
-    const fetched = await bootFetches(search);
-
-    expect(pagePreloads(search).sort()).toEqual(fetched.sort());
-  });
-
-  it("preloads the first level's chain for a deep link to a level it doesn't ship", async () => {
-    jest.spyOn(console, 'error').mockImplementation(() => {}); // the level's 404
-    const fetched = await bootFetches('?puzzle=awakening');
-
-    expect(fetched).toContain('/puzzles/awakening.json'); // fetched, not found
-    expect(pagePreloads('?puzzle=awakening').sort()).toEqual(
-      fetched.filter((url) => url !== '/puzzles/awakening.json').sort()
-    );
-  });
-
-  it("adds a level's preloads from a plain script, ahead of the game's script and stylesheet", () => {
+  it("runs the published level preloads from a plain script, ahead of the game's script and stylesheet", () => {
     // Plain (no async, defer or type): its links are in before the game's
     // script runs, and nothing waits on a stylesheet first
-    const [head] = fs.readFileSync(poc('index.html'), 'utf8').split('</head>');
-    const [first] = head.match(/<(script|link)\b[^>]*>/);
+    const [first] = head().match(/<(script|link)\b[^>]*>/);
 
-    expect(first).toMatch(/^<script src="\/assets\/preload-[0-9a-f]{8}\.js">$/);
+    expect(first).toBe('<script src="/puzzles/preload.js">');
+  });
+
+  it('preloads the manifest every boot fetches', () => {
+    expect(head()).toContain(
+      '<link rel="preload" href="/puzzles/manifest.json" as="fetch" crossorigin>'
+    );
   });
 
   it('lists exactly the assets it ships, for the upload to keep next time', () => {
-    expect(fs.readFileSync(poc('.deploy-assets'), 'utf8')).toBe(
-      `${fs.readdirSync(poc('assets')).sort().join('\n')}\n`
+    expect(fs.readFileSync(staged('.deploy-assets'), 'utf8')).toBe(
+      `${fs.readdirSync(staged('assets')).sort().join('\n')}\n`
     );
   });
 });

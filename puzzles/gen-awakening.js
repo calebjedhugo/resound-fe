@@ -1,4 +1,7 @@
-// Generates public/puzzles/awakening.json — the wordless intro level (v6).
+// Generates the level `awakening` — the wordless intro level (v6). Writes the
+// JSON to the file given, then import it into the puzzle database:
+//   node puzzles/gen-awakening.js /tmp/awakening.json &&
+//     node scripts/puzzles.mjs import /tmp/awakening.json
 //
 // Teaches, in order, with NO words:
 //   move (WASD) → record (R) + play (Space) + play-to-pass gate (Gate 1, C4)
