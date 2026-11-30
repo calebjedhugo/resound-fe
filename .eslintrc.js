@@ -28,8 +28,9 @@ module.exports = {
       },
     },
     {
-      // Node CLI generators and deploy scripts — console output is their job
-      files: ['puzzles/**/*.js', 'deploy/**/*.mjs'],
+      // Node CLI generators, deploy scripts, the puzzles CLI and the dev
+      // server's puzzle store — console output is their job
+      files: ['puzzles/**/*.js', 'deploy/**/*.mjs', 'scripts/**/*.mjs', 'server/**/*.js'],
       env: {
         node: true,
       },

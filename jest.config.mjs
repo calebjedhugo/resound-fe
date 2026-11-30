@@ -27,8 +27,14 @@ export default {
   setupFiles: ['<rootDir>/setupMocks.js'],
   setupFilesAfterEnv: ['<rootDir>/setupTests.js'],
 
-  // Test file patterns - colocated with source code (deploy/: the build + deploy scripts)
-  testMatch: ['**/src/**/*.test.js', '**/deploy/**/*.test.js'],
+  // Test file patterns - colocated with source code (deploy/: the build + deploy
+  // scripts; server/: the dev server's puzzle store; scripts/: the puzzles CLI)
+  testMatch: [
+    '**/src/**/*.test.js',
+    '**/deploy/**/*.test.js',
+    '**/server/**/*.test.js',
+    '**/scripts/**/*.test.js',
+  ],
 
   // Ignore patterns
   // .claude/ holds agent worktrees: whole copies of src/ that aren't this

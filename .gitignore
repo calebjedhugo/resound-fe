@@ -2,3 +2,4 @@ node_modules
 dist
 deploy/dist-poc
 .dev-server
+data/
