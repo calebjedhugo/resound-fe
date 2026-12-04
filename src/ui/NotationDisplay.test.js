@@ -577,6 +577,33 @@ describe('A song no staff can be laid out for shows none, and fails nothing', ()
     }
   });
 
+  // A song with no pitch at all (a doorway's whole rest) has nothing to show:
+  // the renderer reads a pitchless voice as a PERCUSSION staff, which drew
+  // "4/4 + whole rest" in C major and threw (so drew nothing) in any key
+  // with accidentals. Now it shows no staff in every key.
+  it('a gate whose song has no pitched note shows no staff, in any key', () => {
+    for (const keySignature of ['C', 'E', 'Bb', null]) {
+      const flat = new Gate({ x: 0, y: 0, z: 0 }, { song: [{ length: '1/1' }], keySignature });
+      const voices = new Gate(
+        { x: 0, y: 0, z: 0 },
+        {
+          song: { voices: [{ id: 'v0', notes: [{ length: '1/2' }, { length: '1/2' }] }] },
+          keySignature,
+        }
+      );
+      built.push(flat, voices);
+
+      expect(showsNoStaff(flat)).toBe(true);
+      expect(showsNoStaff(voices)).toBe(true);
+    }
+  });
+
+  it('a song with a pitch still shows its staff (the stand-ins work)', () => {
+    const gate = build(Gate, [{ pitch: 'C4', length: '1/1' }]);
+
+    expect(showsNoStaff(gate)).toBe(false);
+  });
+
   it('preparing such a staff ahead (an idle-time area build) fails nothing either', () => {
     // As PuzzleLoader.buildAreaWhenIdle does: prepare, build, release
     const song = { voices: [] };

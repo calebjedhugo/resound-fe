@@ -250,6 +250,17 @@ function engrave(engraving, input, width) {
   }
 }
 
+/** Does the song (flat, chords, or {voices}) hold at least one pitched note? */
+function hasPitch(song) {
+  const voices =
+    song && !Array.isArray(song) && Array.isArray(song.voices)
+      ? song.voices.map((v) => (v && Array.isArray(v.notes) ? v.notes : []))
+      : [Array.isArray(song) ? song : []];
+  return voices.some((notes) =>
+    notes.some((entry) => (Array.isArray(entry) ? entry : [entry]).some((n) => n && n.pitch))
+  );
+}
+
 /**
  * Take a reference to a staff's engraving, engraving it on first use. A
  * song no staff can be laid out for (hand-edited JSON: no voices, a null
@@ -262,6 +273,11 @@ function acquireEngraving(staff) {
   let width;
   let key;
   try {
+    // A song with no pitch at all (a doorway's whole rest) has nothing to
+    // show: the renderer reads a pitchless voice as a percussion staff, which
+    // drew "4/4 + whole rest" in C major and threw in every key with
+    // accidentals. No staff, in every key.
+    if (!hasPitch(staff.song)) throw new Error('no pitch');
     input = renderInput(staff);
     width = renderWidth(staff);
     key = JSON.stringify([width, input]);
