@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import PuzzleLoader from 'core/PuzzleLoader';
+import { getKeySignature } from 'resound-notation/lib/keySignatures';
 import CollisionDetector from 'core/CollisionDetector';
 import Wall from 'entities/Wall';
 import gameState from 'core/GameState';
@@ -504,6 +505,48 @@ describe('PuzzleLoader', () => {
 
       // Elevation grid should exist but be all-zero
       expect(gameState.elevationGrid).not.toBeNull();
+    });
+  });
+});
+
+// A gate drew NO staff in the game (the editor drew it) when a puzzle's
+// timeSignature was the string '4/4' (renderWidth went NaN) or its
+// keySignature a minor name like 'C# minor' (resound-notation knows major
+// tonics only): the loader normalizes both (2026-12-03).
+describe('PuzzleLoader.normalize staff metadata', () => {
+  const norm = (meta) => PuzzleLoader.normalize({ entities: [], ...meta });
+
+  it('reads a string time signature as [beats, unit]', () => {
+    expect(norm({ timeSignature: '4/4' }).timeSignature).toEqual([4, 4]);
+    expect(norm({ timeSignature: ' 3/2 ' }).timeSignature).toEqual([3, 2]);
+  });
+
+  it('keeps an array time signature and leaves a missing one missing', () => {
+    expect(norm({ timeSignature: [6, 8] }).timeSignature).toEqual([6, 8]);
+    expect('timeSignature' in norm({})).toBe(false);
+  });
+
+  it('writes a minor key as its relative major (the same signature)', () => {
+    expect(norm({ keySignature: 'C# minor' }).keySignature).toBe('E');
+    expect(norm({ keySignature: 'A minor' }).keySignature).toBe('C');
+    expect(norm({ keySignature: 'G minor' }).keySignature).toBe('Bb');
+    expect(norm({ keySignature: 'D#m' }).keySignature).toBe('F#');
+  });
+
+  it('writes "X major" as X and keeps valid names', () => {
+    expect(norm({ keySignature: 'E major' }).keySignature).toBe('E');
+    expect(norm({ keySignature: 'Bb' }).keySignature).toBe('Bb');
+    expect(norm({ keySignature: 'C' }).keySignature).toBe('C');
+  });
+
+  it('falls back to C for a key it cannot read (as the editor does on import)', () => {
+    expect(norm({ keySignature: 'H dorian' }).keySignature).toBe('C');
+  });
+
+  it('every name it writes is one resound-notation can engrave', () => {
+    ['C# minor', 'A minor', 'Bb minor', 'Ebm', 'F# major', 'E', 'nonsense'].forEach((k) => {
+      const key = norm({ keySignature: k }).keySignature;
+      expect(() => getKeySignature(key)).not.toThrow();
     });
   });
 });

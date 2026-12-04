@@ -14,6 +14,7 @@ import { tileCellsOf } from 'core/floorTiles';
 import runInIdleSlices from 'core/idleSlices';
 import { spawnEye, spawnYaw, START_PITCH } from 'core/playerView';
 import NotationDisplay from 'ui/NotationDisplay';
+import { isValidKeySignature } from 'resound-notation/lib/keySignatures';
 import { syncCameraToPlayer } from 'resoundModules/playerControls/motion/motion';
 
 // Puzzle files fetched for the current world: id -> promise of the validated
@@ -24,6 +25,40 @@ import { syncCameraToPlayer } from 'resoundModules/playerControls/motion/motion'
 // the editor saves puzzles through /api/puzzles while a game tab stays
 // open, and a new world must start from the files as they are now.
 const fetched = new Map();
+
+// A minor key's relative major: the same signature, a name the engraver knows
+const RELATIVE_MAJOR = {
+  A: 'C',
+  E: 'G',
+  B: 'D',
+  'F#': 'A',
+  'C#': 'E',
+  'G#': 'B',
+  'D#': 'F#',
+  'A#': 'C#',
+  D: 'F',
+  G: 'Bb',
+  C: 'Eb',
+  F: 'Ab',
+  Bb: 'Db',
+  Eb: 'Gb',
+  Ab: 'Cb',
+};
+
+/**
+ * A key name resound-notation can engrave: valid names unchanged, 'X major'
+ * as X, 'X minor' / 'Xm' as its relative major, anything else C (as the
+ * editor reads an unknown key on import).
+ */
+function engravableKey(key) {
+  const name = key.trim();
+  if (isValidKeySignature(name)) return name;
+  const major = name.match(/^([A-G][#b]?)\s*(?:major|maj)$/i);
+  if (major && isValidKeySignature(major[1])) return major[1];
+  const minor = name.match(/^([A-G][#b]?)\s*(?:minor|min|m)$/);
+  if (minor && RELATIVE_MAJOR[minor[1]]) return RELATIVE_MAJOR[minor[1]];
+  return 'C';
+}
 
 class PuzzleLoader {
   /**
@@ -104,6 +139,18 @@ class PuzzleLoader {
   static normalize(puzzleData) {
     for (const entity of puzzleData.entities || []) {
       entity.type = entityTypeOf(entity.type);
+    }
+    // Staff metadata the editor draws but the game's engraver cannot: a
+    // string metre ('4/4' made renderWidth NaN) and a key resound-notation
+    // does not know ('C# minor': it knows major tonics only). Either one
+    // left every gate in the level without a staff in play.
+    const metre = puzzleData.timeSignature;
+    if (typeof metre === 'string') {
+      const m = metre.trim().match(/^(\d+)\s*\/\s*(\d+)$/);
+      if (m) puzzleData.timeSignature = [Number(m[1]), Number(m[2])];
+    }
+    if (typeof puzzleData.keySignature === 'string') {
+      puzzleData.keySignature = engravableKey(puzzleData.keySignature);
     }
     return puzzleData;
   }
