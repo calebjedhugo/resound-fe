@@ -143,6 +143,35 @@ describe('PuzzleValidator', () => {
       expect(errors.some((e) => /pitch/i.test(e))).toBe(true);
     });
 
+    it('accepts enharmonic spellings with single and double accidentals', () => {
+      model.setPlayerSpawn(5, 0, 5);
+      model.addEntity('creature', 7, 0, 7, {
+        song: ['E#4', 'B#3', 'Cb4', 'Fb4', 'F##4', 'Cbb5'].map((pitch) => ({
+          pitch,
+          length: '1/4',
+        })),
+        interval: 8,
+        audibleRange: 15,
+      });
+
+      const { errors } = validatePuzzle(model);
+
+      expect(errors.some((e) => /pitch/i.test(e))).toBe(false);
+    });
+
+    it.each(['E###4', 'Ebbb4', 'H4', 'C#10'])('rejects the malformed pitch %s', (pitch) => {
+      model.setPlayerSpawn(5, 0, 5);
+      model.addEntity('creature', 7, 0, 7, {
+        song: [{ pitch, length: '1/4' }],
+        interval: 8,
+        audibleRange: 15,
+      });
+
+      const { errors } = validatePuzzle(model);
+
+      expect(errors.some((e) => /invalid pitch/i.test(e))).toBe(true);
+    });
+
     it('reports error when song contains invalid length values', () => {
       model.setPlayerSpawn(5, 0, 5);
       model.addEntity('creature', 7, 0, 7, {
@@ -338,6 +367,44 @@ describe('PuzzleValidator', () => {
       const { warnings } = validatePuzzle(model);
 
       expect(warnings.some((w) => /unsolvable/i.test(w))).toBe(false);
+    });
+  });
+
+  describe('solvability reads the pitch a creature SOUNDS', () => {
+    it('a creature singing F5 covers a gate wanting E#5 (and B3 covers Cb4)', () => {
+      model.setPlayerSpawn(5, 0, 5);
+      model.addEntity('creature', 7, 0, 7, {
+        song: [
+          { pitch: 'F5', length: '1/4' },
+          { pitch: 'B3', length: '1/4' },
+        ],
+        interval: 8,
+        audibleRange: 30,
+      });
+      model.addEntity('fountain', 9, 0, 9, {
+        song: [
+          { pitch: 'E#5', length: '1/4' },
+          { pitch: 'Cb4', length: '1/4' },
+        ],
+      });
+
+      const { warnings } = validatePuzzle(model);
+
+      expect(warnings.some((w) => /unsolvable/i.test(w))).toBe(false);
+    });
+
+    it('but not one an octave away (Cb5 is B4, not B3), named as the target spells it', () => {
+      model.setPlayerSpawn(5, 0, 5);
+      model.addEntity('creature', 7, 0, 7, {
+        song: [{ pitch: 'B3', length: '1/4' }],
+        interval: 8,
+        audibleRange: 30,
+      });
+      model.addEntity('fountain', 9, 0, 9, { song: [{ pitch: 'Cb5', length: '1/4' }] });
+
+      const { warnings } = validatePuzzle(model);
+
+      expect(warnings.find((w) => /unsolvable/i.test(w))).toMatch(/Cb5/);
     });
   });
 

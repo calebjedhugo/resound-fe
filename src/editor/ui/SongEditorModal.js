@@ -37,6 +37,7 @@
 import NotationEditor, { repairTies } from 'editor/ui/NotationEditor';
 import PadFocus from 'editor/input/PadFocus';
 import mergeVoices, { midiOf } from 'editor/model/mergeVoices';
+import { pitchLabel } from 'core/pitch';
 import fillLastMeasure from 'editor/model/fillMeasure';
 import { Sequencer } from 'resound-sound';
 import { createEditorVoice } from 'editor/audio/SongAudition';
@@ -55,7 +56,7 @@ function songPreview(song, count = 4) {
   const named = notes
     .filter((e) => Array.isArray(e) || e.pitch)
     .map((e) => (Array.isArray(e) ? e.map((n) => n.pitch).join('+') : e.pitch))
-    .map((p) => p.replace(/#/g, '\u266f').replace(/([A-G])b/g, '$1\u266d'));
+    .map(pitchLabel);
   if (named.length === 0) return 'rests only';
   return named.slice(0, count).join(' ') + (named.length > count ? ' …' : '');
 }

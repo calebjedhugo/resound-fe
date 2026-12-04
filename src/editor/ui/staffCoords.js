@@ -9,16 +9,20 @@
 
 import { CLEF_CONSTANTS } from 'resound-notation/lib/notePositions';
 import { getKeySignature } from 'resound-notation/lib/keySignatures';
+import { parsePitch } from 'core/pitch';
 
 const NOTE_NAMES = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
 
 // How far past the staff a pitch can go: 3 ledger lines above and below
 const LEDGER_STEPS = 6;
 
-/** Diatonic position (C0 = 0, one per letter) of a pitch, or NaN. */
+/**
+ * Diatonic position (C0 = 0, one per letter) of a pitch, or NaN. The
+ * letter's line, whatever the accidental: Cb4 sits on C4, B#3 on B3.
+ */
 export function diatonicPosition(pitch) {
-  const m = /^([A-G])[#b]?(-?\d+)$/.exec(pitch || '');
-  return m ? Number(m[2]) * 7 + NOTE_NAMES.indexOf(m[1]) : NaN;
+  const p = parsePitch(pitch);
+  return p ? p.octave * 7 + NOTE_NAMES.indexOf(p.letter) : NaN;
 }
 
 /** The pitch (letter + octave, no accidental) at a diatonic position. */

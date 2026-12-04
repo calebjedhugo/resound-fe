@@ -33,9 +33,11 @@ import listeningFountainBasic from '../fixtures/puzzles/listening-fountain-basic
 import listeningGateOutOfRange from '../fixtures/puzzles/listening-gate-out-of-range.json';
 import listeningGateWrongSong from '../fixtures/puzzles/listening-gate-wrong-song.json';
 import listeningGateMultiNote from '../fixtures/puzzles/listening-gate-multi-note.json';
+import listeningGateEnharmonic from '../fixtures/puzzles/listening-gate-enharmonic.json';
 import listeningFountainMultiNote from '../fixtures/puzzles/listening-fountain-multi-note.json';
 import creatureMovementBasic from '../fixtures/puzzles/creature-movement-basic.json';
 import creatureConsonance from '../fixtures/puzzles/creature-consonance.json';
+import creatureEnharmonic from '../fixtures/puzzles/creature-enharmonic.json';
 import creatureDissonance from '../fixtures/puzzles/creature-dissonance.json';
 import creaturePerfectInterval from '../fixtures/puzzles/creature-perfect-interval.json';
 import creatureAudibleRange from '../fixtures/puzzles/creature-audible-range.json';
@@ -140,9 +142,11 @@ const TEST_PUZZLES = {
   'listening-gate-out-of-range': listeningGateOutOfRange,
   'listening-gate-wrong-song': listeningGateWrongSong,
   'listening-gate-multi-note': listeningGateMultiNote,
+  'listening-gate-enharmonic': listeningGateEnharmonic,
   'listening-fountain-multi-note': listeningFountainMultiNote,
   'creature-movement-basic': creatureMovementBasic,
   'creature-consonance': creatureConsonance,
+  'creature-enharmonic': creatureEnharmonic,
   'creature-dissonance': creatureDissonance,
   'creature-perfect-interval': creaturePerfectInterval,
   'creature-audible-range': creatureAudibleRange,

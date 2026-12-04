@@ -6,17 +6,7 @@
  * cursor navigation as editing aids. No UI or browser dependencies.
  */
 
-const CHROMATIC_SCALE = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-
-const FLAT_TO_SHARP = {
-  Db: 'C#',
-  Eb: 'D#',
-  Fb: 'E',
-  Gb: 'F#',
-  Ab: 'G#',
-  Bb: 'A#',
-  Cb: 'B',
-};
+import { midiToPitch, parsePitch, pitchToMidi } from 'core/pitch';
 
 /**
  * Parse a duration fraction string to a decimal value.
@@ -57,33 +47,6 @@ function formatDuration(value) {
   }
   // Last resort
   return `${value}/1`;
-}
-
-/**
- * Parse a pitch string like "C#4" into { name, octave }.
- * Handles flats by normalizing to sharps.
- */
-function parsePitch(pitch) {
-  const match = pitch.match(/^([A-G][b#]?)(\d+)$/);
-  if (!match) {
-    throw new Error(`Invalid pitch: ${pitch}`);
-  }
-  let name = match[1];
-  const octave = parseInt(match[2], 10);
-
-  // Normalize flats to sharps
-  if (FLAT_TO_SHARP[name]) {
-    name = FLAT_TO_SHARP[name];
-  }
-
-  return { name, octave };
-}
-
-/**
- * Format a pitch object back to a string.
- */
-function formatPitch(name, octave) {
-  return `${name}${octave}`;
 }
 
 /**
@@ -257,20 +220,11 @@ export default class SongModel {
 
   _transposeSingleNote(note, direction) {
     if (!note.pitch) return; // rest guard
-    const { name, octave } = parsePitch(note.pitch);
-    const chromIdx = CHROMATIC_SCALE.indexOf(name);
-    let newIdx = chromIdx + direction;
-    let newOctave = octave;
-
-    if (newIdx >= CHROMATIC_SCALE.length) {
-      newIdx = 0;
-      newOctave += 1;
-    } else if (newIdx < 0) {
-      newIdx = CHROMATIC_SCALE.length - 1;
-      newOctave -= 1;
-    }
-
-    note.pitch = formatPitch(CHROMATIC_SCALE[newIdx], newOctave);
+    // By sounding pitch (any spelling: E#4 up is F#4, Cb4 down is A#3),
+    // spelled with sharps
+    const midi = pitchToMidi(note.pitch);
+    if (!Number.isFinite(midi)) throw new Error(`Invalid pitch: ${note.pitch}`);
+    note.pitch = midiToPitch(midi + direction);
   }
 
   // ── Accidentals ────────────────────────────────────────────────────
@@ -280,9 +234,9 @@ export default class SongModel {
    * Strips any existing accidental before applying the new one.
    */
   _setNoteAccidental(note, accidental) {
-    const match = note.pitch.match(/^([A-G])[#b]?(\d+)$/);
-    if (!match) return;
-    note.pitch = `${match[1]}${accidental}${match[2]}`;
+    const p = parsePitch(note.pitch);
+    if (!p) return;
+    note.pitch = `${p.letter}${accidental}${p.octave}`;
   }
 
   /**

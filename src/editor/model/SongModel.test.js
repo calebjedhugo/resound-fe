@@ -161,6 +161,32 @@ describe('SongModel', () => {
     });
   });
 
+  describe('transposing an enharmonic spelling moves the pitch it sounds', () => {
+    it.each([
+      ['E#4', 'up', 'F#4'],
+      ['B#3', 'up', 'C#4'],
+      ['Cb4', 'down', 'A#3'],
+      ['Fb4', 'down', 'D#4'],
+      ['F##4', 'up', 'G#4'],
+      ['Bbb3', 'down', 'G#3'],
+    ])('%s %s -> %s', (pitch, dir, expected) => {
+      model.appendNote(pitch, '1/4');
+
+      if (dir === 'up') model.transposeUp(0);
+      else model.transposeDown(0);
+
+      expect(model.toSongArray()[0].pitch).toBe(expected);
+    });
+
+    it('an accidental replaces a double one whole', () => {
+      model.appendNote('F##4', '1/4');
+
+      model.setAccidental(0, 'b');
+
+      expect(model.toSongArray()[0].pitch).toBe('Fb4');
+    });
+  });
+
   // ── Duration ─────────────────────────────────────────────────────────
 
   describe('setDuration', () => {

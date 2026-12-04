@@ -1,0 +1,19 @@
+{
+  "id": "creature-enharmonic",
+  "name": "Creature Test - Enharmonic spellings (sings C#4)",
+  "difficulty": 1,
+  "gridSize": 20,
+  "tempo": 480,
+  "playerStart": { "x": 5, "y": 0, "z": 5 },
+  "entities": [
+    {
+      "type": "creature",
+      "position": { "x": 10, "y": 0, "z": 5 },
+      "data": {
+        "song": [{ "pitch": "C#4", "length": "1/1" }],
+        "interval": 1,
+        "audibleRange": 30
+      }
+    }
+  ]
+}

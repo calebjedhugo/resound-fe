@@ -976,6 +976,23 @@ describe('NotationEditor rest-first entry (the designer, 2026-11-24)', () => {
     expect(editor.status).toMatch(/No note under the pitch cursor/);
   });
 
+  it('a double accidental (from a score) sits on its letter and steps back into flat..sharp', () => {
+    const { editor, changes } = makeEditor({ song: [{ pitch: 'F##4', length: '1/4' }] });
+    keydown(editor, 'ArrowLeft'); // onto it
+    expect(editor.pitchCursor).toBe('F4');
+    expect(editor.stepAccidental(1)).toBe(false);
+    expect(editor.status).toBe('Already sharp');
+    expect(editor.stepAccidental(-1)).toBe(true);
+    expect(last(changes)[0].pitch).toBe('F#4');
+
+    const flat = makeEditor({ song: [{ pitch: 'Cbb5', length: '1/4' }] });
+    keydown(flat.editor, 'ArrowLeft');
+    expect(flat.editor.pitchCursor).toBe('C5');
+    expect(flat.editor.stepAccidental(-1)).toBe(false);
+    expect(flat.editor.stepAccidental(1)).toBe(true);
+    expect(last(flat.changes)[0].pitch).toBe('Cb5');
+  });
+
   it('refuses an accidental that would sound a chord tone again', () => {
     const { editor } = makeEditor({
       song: [

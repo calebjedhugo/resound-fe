@@ -1,6 +1,9 @@
 /**
  * SongMatcher - Utilities for comparing songs for exact matches.
  *
+ * Pitches compare by how they SOUND (core/pitch: MIDI number, octave-exact),
+ * never by spelling: E#5 is F5, B#3 is C4. The game is played by ear.
+ *
  * Songs are compared as they SOUND (the designer's ruling, 2026-11-24): a
  * dotted value lasts its dots (core/noteBeats: x1.5, a double dot x1.75),
  * and a TIED pair is one held note — one onset lasting both values — never
@@ -8,11 +11,26 @@
  * song.
  */
 import { lengthBeats, soundingBeats, isTiedOn } from 'core/noteBeats';
+import { midiOf, samePitch, soundingKey } from 'core/pitch';
 
 const BEAT_EPS = 1e-6;
 // A heard note's durationBeats is worked back from milliseconds (resound-
 // sound: ms * tempo / 60000), so a duration compares within this
 const DURATION_EPS = 1e-3;
+
+/**
+ * Chord members in sounding order (low to high, then shortest first); a
+ * malformed pitch after every real one, by its spelling.
+ */
+function bySoundingPitch(a, b) {
+  const ma = midiOf(a.pitch);
+  const mb = midiOf(b.pitch);
+  const fa = Number.isFinite(ma);
+  const fb = Number.isFinite(mb);
+  if (fa && fb) return ma - mb || soundingBeats(a) - soundingBeats(b);
+  if (fa !== fb) return fa ? -1 : 1;
+  return String(a.pitch).localeCompare(String(b.pitch));
+}
 
 class SongMatcher {
   /**
@@ -131,7 +149,9 @@ class SongMatcher {
     };
     const walkSequence = (entries) => {
       let clock = 0;
-      let open = new Map(); // pitch -> the onset note a tie is holding on
+      // sounding pitch -> the onset note a tie is holding on (a tie holds
+      // across an enharmonic respelling: G#4 tied into Ab4 is one sound)
+      let open = new Map();
       for (const entry of entries || []) {
         if (!entry) continue;
         const members = (Array.isArray(entry) ? entry : [entry]).filter(Boolean);
@@ -139,13 +159,14 @@ class SongMatcher {
         const held = new Map();
         for (const n of members) {
           if (!n.pitch) continue;
-          const holding = isTiedOn(n) ? open.get(n.pitch) : null;
+          const key = soundingKey(n.pitch);
+          const holding = isTiedOn(n) ? open.get(key) : null;
           if (holding) {
             holding.durationBeats += soundingBeats(n);
-            if (n.tie === 'continue') held.set(n.pitch, holding);
+            if (n.tie === 'continue') held.set(key, holding);
           } else {
             const onset = addOnset(clock, n);
-            if (n.tie === 'start' || n.tie === 'continue') held.set(n.pitch, onset);
+            if (n.tie === 'start' || n.tie === 'continue') held.set(key, onset);
           }
         }
         // A tie reaches only the next entry; a rest (nothing pitched) ends all
@@ -202,7 +223,8 @@ class SongMatcher {
   }
 
   /**
-   * Compare two single notes: the same pitch, sounding the same time (its
+   * Compare two single notes: the same SOUNDING pitch (octave-exact; an
+   * enharmonic respelling matches: E#5 = F5, B#3 = C4), sounding the same time (its
    * dots, or a heard / timeline note's `durationBeats` — a tied note's whole
    * held length). '1/4' + dotted and a heard note lasting 1.5 beats match.
    * @param {Object} note1 - { pitch, length, dotted?, durationBeats? }
@@ -211,7 +233,7 @@ class SongMatcher {
    */
   static notesMatch(note1, note2) {
     return (
-      note1.pitch === note2.pitch &&
+      samePitch(note1.pitch, note2.pitch) &&
       Math.abs(soundingBeats(note1) - soundingBeats(note2)) < DURATION_EPS
     );
   }
@@ -228,9 +250,10 @@ class SongMatcher {
       return false;
     }
 
-    // Sort both chords by pitch for comparison (order doesn't matter in a chord)
-    const sorted1 = [...chord1].sort((a, b) => a.pitch.localeCompare(b.pitch));
-    const sorted2 = [...chord2].sort((a, b) => a.pitch.localeCompare(b.pitch));
+    // Sort both chords by sounding pitch for comparison (order doesn't
+    // matter in a chord; spelling doesn't either)
+    const sorted1 = [...chord1].sort(bySoundingPitch);
+    const sorted2 = [...chord2].sort(bySoundingPitch);
 
     // Compare each note
     for (let i = 0; i < sorted1.length; i += 1) {

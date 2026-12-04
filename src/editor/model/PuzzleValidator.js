@@ -8,8 +8,13 @@ import { WORLD_SCALE, ELEVATION_HEIGHT } from 'core/constants';
 import SongMatcher from 'core/SongMatcher';
 import { rampHighCell } from 'core/rampGeometry';
 import { GATE_FACINGS, isValidGateId } from 'editor/util/gateIds';
+import { parsePitch, soundingKey } from 'core/pitch';
 
-const VALID_PITCH = /^[A-G][#b]?\d$/;
+/** A letter, its accidental (none, #, b, ##, bb) and an octave 0-9. */
+function isValidPitch(pitch) {
+  const p = parsePitch(pitch);
+  return p !== null && p.octave >= 0 && p.octave <= 9;
+}
 const VALID_LENGTH = /^1\/\d+$/;
 
 const SONG_ENTITY_TYPES = ['creature', 'gate', 'fountain'];
@@ -19,17 +24,21 @@ function capitalize(str) {
 }
 
 /**
- * The distinct pitches a song contains (flattening voices and chords). Used to
- * check solvability: creatures are the only sound sources (the player sings
- * nothing; they carry creatures with the pole and release them elsewhere), so
- * every pitch a gate/fountain requires must be sung by some creature.
+ * The distinct SOUNDING pitches a song contains (flattening voices and
+ * chords), each key (core/pitch soundingKey) -> the first spelling met. Used
+ * to check solvability: creatures are the only sound sources (the player
+ * sings nothing; they carry creatures with the pole and release them
+ * elsewhere), so every pitch a gate/fountain requires must be sung by some
+ * creature — in any spelling (a creature singing F5 covers a gate's E#5).
  */
 function songPitches(song) {
-  const pitches = new Set();
+  const pitches = new Map();
   for (const entry of SongMatcher.flattenSong(song)) {
     const notes = Array.isArray(entry) ? entry : [entry];
     for (const note of notes) {
-      if (note && note.pitch) pitches.add(note.pitch);
+      if (note && note.pitch && !pitches.has(soundingKey(note.pitch))) {
+        pitches.set(soundingKey(note.pitch), note.pitch);
+      }
     }
   }
   return pitches;
@@ -102,7 +111,7 @@ export function validatePuzzle(model) {
       } else {
         // 7. Invalid pitch
         for (const note of song) {
-          if (!VALID_PITCH.test(note.pitch)) {
+          if (!isValidPitch(note.pitch)) {
             errors.push(
               `${capitalize(entity.type)} (id=${entity.id}) song contains invalid pitch "${
                 note.pitch
@@ -280,11 +289,13 @@ export function validatePuzzle(model) {
   // (harmony-safe) signal the target is unsolvable.
   const creaturePitches = new Set();
   for (const creature of creatures) {
-    songPitches(creature.data?.song).forEach((p) => creaturePitches.add(p));
+    songPitches(creature.data?.song).forEach((_, key) => creaturePitches.add(key));
   }
   for (const target of gatesAndFountains) {
     const needed = songPitches(target.data?.song);
-    const missing = [...needed].filter((p) => !creaturePitches.has(p));
+    const missing = [...needed]
+      .filter(([key]) => !creaturePitches.has(key))
+      .map(([, spelling]) => spelling);
     if (needed.size > 0 && missing.length > 0) {
       warnings.push(
         `${capitalize(target.type)} (id=${

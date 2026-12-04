@@ -259,6 +259,12 @@ automated playtesters can observe them.)
   mechanics. Polyphonic targets (chords, multi-voice) keep their true
   rhythm. A failed utterance flashes the target red (wordless feedback)
   and is logged in the F3 panel.
+  - **Matching compares sounding pitch; enharmonic spellings match
+    (2026-11-30):** the game is played by ear, so E#5 is F5 and B#3 is C4
+    (MIDI number, octave-exact; the octave belongs to the letter: Cb4 = B3).
+    Harmony forces, creature colour, the validator's solvability check and
+    ties (G#4 tied into Ab4 holds as one note) read it the same way
+    (`core/pitch`).
   - **Ties and dots match as they SOUND (ruled 2026-11-24):** a tied pair
     is ONE held note (one onset lasting both values: a quarter tied to a
     quarter matches a held half note, never two struck quarters); ties are

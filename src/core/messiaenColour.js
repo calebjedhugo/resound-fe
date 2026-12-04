@@ -160,11 +160,14 @@ const LUMINOSITY_PER_OCTAVE = 0.15;
 const LUMINOSITY_MIN = 0.6;
 const LUMINOSITY_MAX = 1.4;
 
-// Pitch strings are a small fixed vocabulary; pitchToMidi builds a table and
-// a regex match per call, and the look asks every frame
+// Pitch strings are a small fixed vocabulary; pitchToMidi parses one per call
+// (and logs a malformed one), and the look asks every frame
 const midiByPitch = new Map();
 
-/** Pitch string ("C4", "Eb5", "F#3") → MIDI note number. */
+/**
+ * Pitch string ("C4", "Eb5", "F#3", "E#4", "Cb4") → MIDI note number: the
+ * SOUNDING pitch (core/pitch), so an enharmonic respelling colours alike.
+ */
 export function midiOf(pitch) {
   let midi = midiByPitch.get(pitch);
   if (midi === undefined) {

@@ -216,6 +216,13 @@ instead of "fixing" it.
   (the late song is sung whole and catches up) — so creatures released on
   the beat stay together loop after loop. No clapping (C
   does nothing in the world; Circle only backs out of menus)
+- **Pitches compare by SOUND, never by spelling** (2026-11-30): ONE parser,
+  `core/pitch` (`pitchToMidi`/`midiOf`, `samePitch`, `soundingKey`; `#`,
+  `b`, `##`, `bb`; Cb4 = B3, B#3 = C4). Never `a.pitch === b.pitch` or key
+  a Map by a pitch string in game code, and never write another pitch
+  regex. Ties are the one spelling-keyed thing outside the matcher: the
+  editor's (`repairTies`), resound-sound's tie merge and resound-notation's
+  tie drawing join only identical spellings
 - Matching tolerates sounds AFTER the aligned window but a foreign note
   INSIDE it corrupts, and (ruled 2026-07-16) a wrong note is judged
   IMMEDIATELY — red flash on the note itself, creature noise included —
@@ -239,9 +246,10 @@ instead of "fixing" it.
   2026-11-23); tests sound a song through the harness's test singer
 - Perfect intervals (unison, octave) don't affect movement
 - **`interval` = beats between song STARTS**, not the rest gap — it must
-  exceed the song's length or the creature sings continuously (and never
-  moves): then its songs start `period` = the song's length rounded up to
-  a whole beat apart, back to back on the beat (`Creature.period`)
+  exceed the song's length or the creature sings continuously: then its
+  songs start `period` = the song's length rounded up to a whole beat
+  apart, back to back on the beat (`Creature.period`). A continuous singer
+  still MOVES (it feels forces the whole time it sings; sim 2026-12-02)
 - **Look = ball lightning, visual only** (`entities/CreatureLook.js`, DESIGN.md
   "Creature look"): floats (mesh placed only via `placeMesh`); colour from the harmony
   it hears via `forEachSoundSource` — the forces' source model; never add a second one

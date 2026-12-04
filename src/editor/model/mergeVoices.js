@@ -16,6 +16,7 @@
  */
 
 import { dotFactor } from 'core/noteBeats';
+import { pitchToMidi } from 'core/pitch';
 
 const TICKS_PER_WHOLE = 256;
 
@@ -36,8 +37,6 @@ const VALUES = [
   { length: '1/64' },
 ].map((v) => ({ ...v, ticks: ticksOf(v) }));
 
-const LETTER_SEMITONES = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
-
 /** Ticks a canonical note lasts. */
 function ticksOf(note) {
   const [n, d] = String(note.length).split('/').map(Number);
@@ -45,13 +44,12 @@ function ticksOf(note) {
   return Math.round((n / d) * TICKS_PER_WHOLE * dotFactor(note.dotted));
 }
 
-/** MIDI number of a pitch ('C4' = 60, 'Bb3', 'F#5'); NaN if it isn't one. */
+/**
+ * MIDI number of a pitch ('C4' = 60, 'Bb3', 'F#5', 'E#4' = 65, 'Cb4' = 59);
+ * NaN if it isn't one. The game's own parser (core/pitch).
+ */
 export function midiOf(pitch) {
-  const m = /^([A-G])(#|b)?(-?\d+)$/.exec(pitch || '');
-  if (!m) return NaN;
-  const SHIFT = { '#': 1, b: -1 };
-  const shift = SHIFT[m[2]] || 0;
-  return (Number(m[3]) + 1) * 12 + LETTER_SEMITONES[m[1]] + shift;
+  return pitchToMidi(pitch);
 }
 
 /** The note values (longest first) that add up to `ticks`. */

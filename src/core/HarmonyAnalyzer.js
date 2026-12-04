@@ -2,45 +2,22 @@
  * HarmonyAnalyzer - Analyzes harmonic relationships between notes
  * Used for creature behavior (follow consonant sounds, flee dissonant sounds)
  */
+import { midiOf } from 'core/pitch';
+
 class HarmonyAnalyzer {
   /**
-   * Convert pitch notation to MIDI number
-   * @param {string} pitch - E.g., "C4", "A#5", "Bb3"
-   * @returns {number} MIDI number (C4 = 60)
+   * Convert pitch notation to MIDI number (core/pitch: any spelling, single
+   * or double accidentals; 'E#4' = 65, 'Cb4' = 59)
+   * @param {string} pitch - E.g., "C4", "A#5", "Bb3", "E#4", "F##4"
+   * @returns {number} MIDI number (C4 = 60); middle C for a malformed pitch
    */
   static pitchToMidi(pitch) {
-    const noteMap = {
-      C: 0,
-      'C#': 1,
-      Db: 1,
-      D: 2,
-      'D#': 3,
-      Eb: 3,
-      E: 4,
-      F: 5,
-      'F#': 6,
-      Gb: 6,
-      G: 7,
-      'G#': 8,
-      Ab: 8,
-      A: 9,
-      'A#': 10,
-      Bb: 10,
-      B: 11,
-    };
-
-    // Extract note name and octave
-    const match = pitch.match(/^([A-G][#b]?)(\d+)$/);
-    if (!match) {
+    const midi = midiOf(pitch);
+    if (!Number.isFinite(midi)) {
       console.error(`Invalid pitch notation: ${pitch}`);
       return 60; // Default to middle C
     }
-
-    const [, noteName, octave] = match;
-    const noteValue = noteMap[noteName];
-    const octaveValue = parseInt(octave, 10);
-
-    return noteValue + (octaveValue + 1) * 12;
+    return midi;
   }
 
   /**

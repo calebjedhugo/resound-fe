@@ -58,13 +58,16 @@ import {
   keyPitch,
 } from 'editor/ui/staffCoords';
 import { midiOf } from 'editor/model/mergeVoices';
+import { ACCIDENTAL_LADDER, parsePitch, pitchLabel } from 'core/pitch';
 import { inferClef } from 'resound-notation/lib/clefInference';
 import { pitchToStaffY } from 'resound-notation/lib/notePositions';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const EPS = 1e-9;
 // The accidentals a note steps through (L2 + up/down): flat, natural, sharp
-const ACCIDENTALS = ['b', '', '#'];
+// (the middle of core/pitch's ladder; a double accidental steps back into it)
+const NATURAL_RUNG = ACCIDENTAL_LADDER.indexOf('');
+const STEP_REACH = 1;
 const STATUS_MS = 5000; // a refusal's message stays this long
 const GRAND_STAFF_VOICES = ['treble', 'bass'];
 // A staff group's middle line, in its own coordinates (its lines run 10..90)
@@ -137,13 +140,13 @@ function fraction(length) {
 const isRestEntry = (entry) => !Array.isArray(entry) && !(entry && entry.pitch);
 const membersOf = (entry) => (Array.isArray(entry) ? entry : [entry]);
 const entryLength = (entry) => (Array.isArray(entry) ? entry[0].length : entry.length);
-const accidentalOf = (pitch) => (/^[A-G]([#b]?)/.exec(pitch || '') || [])[1] || '';
-const withAccidental = (pitch, acc) => pitch.replace(/^([A-G])[#b]?/, `$1${acc}`);
+const accidentalOf = (pitch) => (parsePitch(pitch) || { accidental: '' }).accidental;
+const withAccidental = (pitch, acc) => {
+  const p = parsePitch(pitch);
+  return p ? `${p.letter}${acc}${p.octave}` : pitch;
+};
 /** 'F#4' -> 'F♯4' (how the status and the pitch cursor name a pitch). */
-const pitchName = (pitch) =>
-  String(pitch)
-    .replace('#', '\u266f')
-    .replace(/^([A-G])b/, '$1\u266d');
+const pitchName = pitchLabel;
 
 // ── Ties (per note: `tie: 'start' | 'continue' | 'stop'`) ──────────────
 /** Whether a note ties on to the next entry (start / continue). */
@@ -895,8 +898,9 @@ export default class NotationEditor {
         this._status('No note under the pitch cursor to change');
         return false;
       }
-      const next = ACCIDENTALS[ACCIDENTALS.indexOf(accidentalOf(note.pitch)) + step];
-      if (next === undefined) {
+      const rung = ACCIDENTAL_LADDER.indexOf(accidentalOf(note.pitch)) + step;
+      const next = ACCIDENTAL_LADDER[rung];
+      if (next === undefined || Math.abs(rung - NATURAL_RUNG) > STEP_REACH) {
         this._status(step > 0 ? 'Already sharp' : 'Already flat');
         return false;
       }
