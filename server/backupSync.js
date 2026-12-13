@@ -4,11 +4,15 @@
  * A change schedules a sync DEBOUNCE_MS later (a burst of autosaves syncs
  * once); a change while one runs queues one more. A sync snapshots the
  * database consistently (`store.backupTo`: VACUUM INTO a scratch file) and
- * rsyncs the snapshot to `target` (rsync writes a temporary file and renames
- * it, so the far copy is never half written). A remote target
- * (`host:path`) goes over ssh in BatchMode with a short connect timeout, its
- * directory made once per process. While syncs fail, one is retried every
- * RETRY_MS, so the failure clears itself once the Pi is back.
+ * sends the snapshot to `target`:
+ *   - an http(s) URL (the default, the Pi's LAN-only receiver
+ *     deploy/pi/backup_receiver.py): PUT with its SHA-256; the receiver
+ *     checks it is a sound SQLite database before it replaces the old copy.
+ *     No ssh, so no Touch ID (the ssh key needs one per use since 2026-12-11);
+ *   - `host:path`: rsync over ssh in BatchMode, its directory made once;
+ *   - a local path: rsync (the tests).
+ * Either way the far copy is never half written. While syncs fail, one is
+ * retried every RETRY_MS, so the failure clears itself once the Pi is back.
  *
  * `status()` is what GET /api/sync answers (server/puzzleServer.js):
  *   { enabled, state: 'idle'|'pending'|'syncing'|'ok'|'failed', target,
@@ -18,6 +22,8 @@
  * back only after a success and a new failure.
  */
 const { execFile } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 
 const DEBOUNCE_MS = 2000;
@@ -39,6 +45,33 @@ function run(command, args, timeoutMs) {
   });
 }
 
+/** PUT `file` to `url`; rejects with the receiver's error on anything but 2xx. */
+async function upload(file, url, timeoutMs) {
+  const body = fs.readFileSync(file);
+  const sha = crypto.createHash('sha256').update(body).digest('hex');
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'PUT',
+      body,
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Content-SHA256': sha },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    const why =
+      err.name === 'TimeoutError'
+        ? `timed out after ${timeoutMs / 1000} s`
+        : err.cause?.message || err.message;
+    throw new Error(`upload failed: ${why}`);
+  }
+  if (!res.ok) {
+    const text = (await res.text().catch(() => '')).trim();
+    throw new Error(`upload failed: HTTP ${res.status} ${text}`);
+  }
+}
+
+const isUrl = (target) => /^https?:\/\//.test(target);
+
 /** 'chugo@hugopi:resound/x.db' -> { host, file }; a local path -> { host: null, file }. */
 function parseTarget(target) {
   const match = target.match(/^([^/:]+):(.*)$/);
@@ -48,7 +81,8 @@ function parseTarget(target) {
 /**
  * @param {object} options
  * @param {{ backupTo(file: string): void }} options.store
- * @param {string} options.target - rsync destination (host:path, or a local path)
+ * @param {string} options.target - an http(s) URL to PUT to, or an rsync
+ *   destination (host:path, or a local path)
  * @param {string} options.scratchFile - where the snapshot is written first
  * @param {number} [options.debounceMs]
  * @param {number} [options.retryMs]
@@ -60,7 +94,7 @@ function createBackupSync({
   debounceMs = DEBOUNCE_MS,
   retryMs = RETRY_MS,
 }) {
-  const { host, file } = parseTarget(target);
+  const { host, file } = isUrl(target) ? { host: null, file: null } : parseTarget(target);
   const ssh = ['ssh', '-o', 'BatchMode=yes', '-o', `ConnectTimeout=${CONNECT_TIMEOUT_S}`];
   let madeDir = false;
   let timer = null;
@@ -88,6 +122,10 @@ function createBackupSync({
 
   async function copy() {
     store.backupTo(scratchFile);
+    if (isUrl(target)) {
+      await upload(scratchFile, target, RUN_TIMEOUT_MS);
+      return;
+    }
     if (host && !madeDir) {
       await run(
         ssh[0],

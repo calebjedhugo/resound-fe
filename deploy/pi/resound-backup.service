@@ -1,0 +1,14 @@
+[Unit]
+Description=Resound dev puzzle-database backup receiver (LAN only, via nginx)
+After=network.target
+
+[Service]
+Type=simple
+User=chugo
+WorkingDirectory=/home/chugo/resound
+ExecStart=/usr/bin/python3 /home/chugo/resound/backup_receiver.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -24,7 +24,8 @@ const { createBackupSync } = require('./backupSync');
 
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_DB = path.join(ROOT, 'data/puzzles.db');
-const DEFAULT_BACKUP = 'chugo@hugopi:resound/backups/puzzles.dev.db';
+// The Pi's LAN-only receiver (deploy/pi/backup_receiver.py; no ssh, no Touch ID)
+const DEFAULT_BACKUP = 'http://hugopi.resound-backup/puzzles.dev.db';
 // How often the database file is checked for commits made by another process
 const EXTERNAL_CHECK_MS = 5000;
 
@@ -49,7 +50,7 @@ function send(res, status, body) {
 /**
  * @param {object} [options]
  * @param {string} [options.dbFile] - default data/puzzles.db
- * @param {string|null} [options.backupTarget] - rsync destination; null: no backup
+ * @param {string|null} [options.backupTarget] - URL to PUT to or rsync destination; null: no backup
  * @param {number} [options.debounceMs]
  * @param {number} [options.retryMs]
  * @param {number} [options.externalCheckMs]

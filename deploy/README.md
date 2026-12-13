@@ -16,7 +16,15 @@ levels exist only in the Pi's database; the dev database doesn't have them).
 - **Live:** https://resound.calebhugo.com
 - **Pi web root:** `/var/www/resound.calebhugo.com/` (`puzzles/` = the publish's)
 - **Pi puzzle database:** `~/resound/resound.db` (+ `publish.py`, the last `bundle.json`)
-- **Dev database backup:** `~/resound/backups/puzzles.dev.db` (the dev server's)
+- **Dev database backup:** `~/resound/backups/puzzles.dev.db`, written by the
+  LAN-only receiver `resound-backup.service` (`deploy/pi/backup_receiver.py`,
+  `127.0.0.1:5011`, nginx `hugopi.resound-backup` allowing the home LAN
+  only, a Pi-hole record; the installer reads the LAN's addresses on the Pi). The dev server PUTs to it: no ssh, no Touch ID.
+  Install/update: `scp deploy/pi/backup_receiver.py deploy/pi/resound-backup.service
+  deploy/pi/nginx-resound-backup.conf deploy/pi/install-backup-receiver.sh hugopi:/tmp/`
+  then `ssh hugopi bash /tmp/install-backup-receiver.sh`. A Mac whose DNS
+  falls back to the ISP may need a `<Pi's LAN address> hugopi.resound-backup`
+  line in `/etc/hosts`
 - **Local nginx port:** `127.0.0.1:8100` (tunnel proxies the hostname to it)
 - **Tunnel:** `calebhugo` (`cloudflared-calebhugo.service`), ingress in
   `~/.cloudflared/calebhugo-tunnel.yml`

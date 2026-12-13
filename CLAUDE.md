@@ -122,8 +122,10 @@ AudioContexts and two instrument registries.
   `/puzzles/<id>.json` (game code unchanged), `POST`/`DELETE
   /api/puzzles/<id>`, `/api/puzzles/<id>/revisions[/<rev>[/restore]]`
 - **Every change is backed up to the Pi**: ~2 s after a write (or another
-  process's commit, checked every 5 s), VACUUM INTO + rsync to
-  `chugo@hugopi:~/resound/backups/puzzles.dev.db`; retried every 60 s while
+  process's commit, checked every 5 s), VACUUM INTO + HTTP PUT to
+  `http://hugopi.resound-backup/puzzles.dev.db` (the Pi's LAN-only receiver,
+  `deploy/pi/backup_receiver.py` -> `~/resound/backups/puzzles.dev.db`; no
+  ssh, so no Touch ID; since 2026-12-13); retried every 60 s while
   failing; status at `GET /api/sync` (the editor's warning banner)
 - **CLI** `node scripts/puzzles.mjs`: `list`, `import <file|dir>...` (a dir
   in its manifest order), `export <id> [file]`, `revisions <id>`, `restore
@@ -766,8 +768,8 @@ instead of "fixing" it.
     `deploy/deploy.sh`) needs `dangerouslyDisableSandbox: true` — only for
     this repo's own scripts. The dev server's backup runs in the Vite
     process (started outside the sandbox by the Dock app or
-    `scripts/dev-server.sh`); a Vite started inside a sandbox can't back up
-    and the editor says so
+    `scripts/dev-server.sh`); a Vite started inside a sandbox can't reach
+    the receiver and the editor says so
   - Changing `deploy/nginx-resound.conf` is a by-hand install. See
     `deploy/README.md`.
 - Puzzle changes (DB writes) show in the game on a manual reload (no HMR;

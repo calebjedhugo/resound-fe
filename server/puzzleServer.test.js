@@ -4,9 +4,12 @@
  * SQLite file in a temp directory, driven through the plugin's middleware
  * with bare request/response objects (a connect-style router stands in for
  * Vite's). The Pi backup is real rsync, to a local path standing in for the
- * Pi: a missing directory is the Pi being unreachable.
+ * Pi (a missing directory is the Pi being unreachable), or a real HTTP PUT to
+ * a local stand-in for the Pi's receiver.
  */
+import crypto from 'crypto';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import { Readable } from 'stream';
@@ -259,6 +262,52 @@ describe('The backup to the Pi', () => {
     const cleared = await waitFor(sync, (status) => status.state === 'ok');
     expect(cleared).toMatchObject({ error: null, failure: 1 });
     expect(backedUp()).toEqual(['meadow']);
+  });
+
+  it('PUTs the snapshot to an http receiver with its checksum, and reports its refusals', async () => {
+    // A stand-in for deploy/pi/backup_receiver.py: stores the body, or refuses
+    let refuse = false;
+    const receiver = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks);
+        const sha = crypto.createHash('sha256').update(body).digest('hex');
+        if (refuse || req.method !== 'PUT' || req.headers['x-content-sha256'] !== sha) {
+          res.writeHead(422);
+          res.end('{"error": "no"}');
+          return;
+        }
+        fs.mkdirSync(backupDir, { recursive: true });
+        fs.writeFileSync(backupFile, body);
+        res.writeHead(200);
+        res.end('{"ok": true}');
+      });
+    });
+    await new Promise((resolve) => {
+      receiver.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const url = `http://127.0.0.1:${receiver.address().port}/puzzles.dev.db`;
+      const { request } = start({ ...FAST, backupTarget: url });
+      const sync = async () => (await request('GET', '/api/sync')).body;
+
+      await request('POST', '/api/puzzles/meadow', puzzle('meadow'));
+      await waitFor(backedUp, (ids) => ids && ids.length === 1);
+      expect(backedUp()).toEqual(['meadow']);
+      expect(await waitFor(sync, (s) => s.state === 'ok')).toMatchObject({ target: url });
+
+      refuse = true;
+      await request('POST', '/api/puzzles/cavern', puzzle('cavern'));
+      const failed = await waitFor(sync, (s) => s.state === 'failed');
+      expect(failed.error).toMatch(/upload failed: HTTP 422/);
+      refuse = false; // retried on its own
+      await waitFor(backedUp, (ids) => ids && ids.length === 2);
+    } finally {
+      await new Promise((resolve) => {
+        receiver.close(resolve);
+      });
+    }
   });
 
   it('counts a new failure only after a success', async () => {
