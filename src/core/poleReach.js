@@ -27,7 +27,13 @@
 import gameState from 'core/GameState';
 import CameraController from 'core/CameraController';
 import memoizeOnEntityList from 'core/entityListMemo';
-import { CREATURE_HOVER_HEIGHT, ELEVATION_HEIGHT, WALL_HEIGHT, WORLD_SCALE } from 'core/constants';
+import {
+  CREATURE_HOVER_HEIGHT,
+  ELEVATION_HEIGHT,
+  FACING_STEP,
+  WALL_HEIGHT,
+  WORLD_SCALE,
+} from 'core/constants';
 
 // Half the pole's horizontal cone, radians: 40° either side of the heading,
 // well inside the view's own half-width (~53° at 16:9) — a creature at the
@@ -37,6 +43,8 @@ export const REACH_HALF_ANGLE = (40 * Math.PI) / 180;
 // How tall a wall's box stands above its floor (one storey: WALL_HEIGHT) and
 // a gate's (entities/Gate: one cell)
 const GATE_HEIGHT = WORLD_SCALE;
+// E27 PROTOTYPE knob (round 24): E27=0 = the pole refused in every gate's cell (rounds 13-23)
+const E27_OFF = typeof process !== 'undefined' && process.env && process.env.E27 === '0';
 
 // What can block a sightline, by cell: "gx,gz" -> [{ y, height, entity }].
 // Walls and gates never move once placed (CLAUDE.md "Entity System"), so the
@@ -121,7 +129,7 @@ function slabCrossing(grid, from, to) {
  * where the segment enters its cell (its face) and that face's outward
  * normal (nx, nz); else `hit.gate` is null.
  */
-function walk(area, from, to, gatesBlock, hit) {
+function walk(area, from, to, gatesBlock, hit, fromDoor = null) {
   if (hit) hit.gate = null;
   const grid = area && area.elevationGrid;
   if (!grid) return true;
@@ -137,6 +145,11 @@ function walk(area, from, to, gatesBlock, hit) {
   const toCell = (v) => Math.round(v / WORLD_SCALE);
   let gx = toCell(from.x);
   let gz = toCell(from.z);
+  const startX = gx;
+  const startZ = gz;
+  // E27: the side a line may leave the door's cell by (its facing: its own room's side)
+  const outX = fromDoor ? FACING_STEP[fromDoor.facing][0] : 0;
+  const outZ = fromDoor ? FACING_STEP[fromDoor.facing][1] : 0;
   const endX = toCell(to.x);
   const endZ = toCell(to.z);
   const stepX = Math.sign(dx);
@@ -161,6 +174,8 @@ function walk(area, from, to, gatesBlock, hit) {
     let gate = null;
     if (here) {
       for (const blocker of here) {
+        // E27 (round 24): the open door the line starts in is no stop in its own cell
+        if (fromDoor && blocker.entity === fromDoor && cx === startX && cz === startZ) continue;
         if (blocks(blocker, lo, hi, gatesBlock)) {
           if (blocker.entity.type !== 'gate') return BLOCKED;
           gate = blocker.entity;
@@ -200,6 +215,12 @@ function walk(area, from, to, gatesBlock, hit) {
     const here = cellBlock(gx, gz, t, tExit);
     if (here) return stop(here, t, nx, nz);
     if (tExit >= 1 || (gx === endX && gz === endZ)) break;
+    // E27: out of the door's cell only across its facing side (else the door stops it, as before)
+    if (fromDoor && gx === startX && gz === startZ) {
+      const corner = Math.abs(tMaxX - tMaxZ) < 1e-9;
+      const across = tMaxX < tMaxZ ? [stepX, 0] : [0, stepZ];
+      if (corner || across[0] !== outX || across[1] !== outZ) return stop(fromDoor, 0, 0, 0);
+    }
     if (Math.abs(tMaxX - tMaxZ) < 1e-9) {
       // Exactly through a corner: the two cells beside it count too
       const besideX = cellBlock(gx + stepX, gz, tExit, tExit);
@@ -254,7 +275,31 @@ export function lineOfSight(area, from, to) {
  * @returns {boolean}
  */
 export function poleReaches(area, from, to, hit = null) {
-  return walk(area, from, to, true, hit);
+  return walk(area, from, to, true, hit, openDoorAround(area, from));
+}
+
+/**
+ * E27 (round 24): the door (a linked gate) whose cell an eye at `from`
+ * stands in, at its storey, or null. Open or not (round 28): an eye is in a closed door's cell only
+ * when the door closed round it (the player took a key of it from there); the pole must still be able
+ * to clear the way out, and a closed door crosses nowhere, so nothing gets back through it. From there the pole takes across the door's facing side only
+ * (its own room's side, R28): the door the eye stands in is no stop for such a line, every other
+ * gate still is. A plain gate is never such a door (the pole is refused in it as before).
+ * @param {Area} area
+ * @param {{x:number, y:number, z:number}} from
+ * @returns {Gate|null}
+ */
+export function openDoorAround(area, from) {
+  if (E27_OFF || !area || !area.elevationGrid || !from) return null;
+  const gx = Math.round(from.x / WORLD_SCALE);
+  const gz = Math.round(from.z / WORLD_SCALE);
+  const here = blockersByCell(area.entities).get(`${gx},${gz}`);
+  if (!here) return null;
+  for (const { entity, y } of here) {
+    if (entity.type !== 'gate' || !entity.link || !FACING_STEP[entity.facing]) continue;
+    if (from.y >= y - 1e-6 && from.y < y + GATE_HEIGHT) return entity;
+  }
+  return null;
 }
 
 /**

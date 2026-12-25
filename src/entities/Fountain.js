@@ -5,6 +5,7 @@ import SongMatcher from 'core/SongMatcher';
 import { evaluatePhrasesCached } from 'core/phraseMatching';
 import ProgressManager from 'core/ProgressManager';
 import { Fountain as FountainInstrument } from 'resound-sound';
+import { worldNow } from 'core/worldTime';
 import { getDistance } from 'core/utils';
 import NotationDisplay from 'ui/NotationDisplay';
 import Entity from 'entities/Entity';
@@ -34,7 +35,7 @@ class Fountain extends Entity {
 
     // Listening state
     this.capturedNotes = [];
-    this.listeningStartTime = Date.now();
+    this.listeningStartTime = worldNow();
 
     // Fountain instrument for playing solution song
     this.instrument = new FountainInstrument(this.id);
@@ -120,7 +121,7 @@ class Fountain extends Entity {
     // Sliding window: forget notes older than the retention period. (A hard
     // periodic wipe used to split playbacks that straddled the boundary,
     // making slow-tempo solutions impossible.)
-    const cutoff = Date.now() - Fountain.CAPTURE_RETENTION_MS;
+    const cutoff = worldNow() - Fountain.CAPTURE_RETENTION_MS;
     if (this.capturedNotes.length > 0 && this.capturedNotes[0].timestamp < cutoff) {
       this.capturedNotes = this.capturedNotes.filter((n) => n.timestamp >= cutoff);
       // Everything before the cutoff is now unknowable — matching must not

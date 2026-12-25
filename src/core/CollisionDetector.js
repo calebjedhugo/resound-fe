@@ -3,6 +3,7 @@ import memoizeOnEntityList from 'core/entityListMemo';
 import {
   ELEVATION_HEIGHT,
   ELEVATION_COLLISION_THRESHOLD,
+  FACING_STEP,
   PLAYER_COLLISION_RADIUS,
 } from 'core/constants';
 
@@ -28,7 +29,8 @@ const blockersOf = memoizeOnEntityList((entities) => {
   const creatures = [];
   for (const entity of entities) {
     if (entity.type === 'creature') {
-      creatures.push(entity);
+      // E14 (round 25): an ambient voice is no body (nothing collides with it or pushes it)
+      if (!entity.ambient) creatures.push(entity);
     } else if (
       entity.type === 'wall' ||
       entity.type === 'gate' ||
@@ -79,8 +81,8 @@ class CollisionDetector {
    *   (a neighbor's entities can never block a mover here). Defaults to the
    *   player's/active area.
    * @param {?Object} fromPosition - the mover's CURRENT (pre-move) position.
-   *   When given, a closed gate whose box the mover already overlaps does
-   *   not block them (open from within — see the gate branch below).
+   *   When given, a closed gate whose box the mover already overlaps lets
+   *   them out, never through (shutGateBlocks, enteringGate).
    * @param {?{ignorePlayer?: boolean, ignoreCreatures?: boolean}} rules -
    *   pushing (core/CreaturePush): a PUSHED creature's `ignorePlayer`
    *   leaves the player's body out (the pusher moves on after it); the
@@ -239,22 +241,9 @@ class CollisionDetector {
       // already in a gate's box may only come out (enteringGate).
       if (ignoreId !== null) return this.enteringGate(entity, position, radius, fromPosition);
       // The PLAYER walks into the waystone gate (it teleports them) and
-      // collides only with closed gates — except while their body already
-      // overlaps the box: a one-way crossing (through
-      // an alwaysOpen face) legally teleports the player INTO its CLOSED
-      // partner face, and a box solid to its own occupant wedges them
-      // forever (DESIGN.md: a door is solid from outside, open from
-      // within). The exception ends the moment they step fully clear, and
-      // never lets anyone IN: approached from outside, the occupant check
-      // is false before any overlapping move could be attempted.
+      // collides only with closed gates (shutGateBlocks)
       if (entity.type === 'waystone-gate' || entity.isOpen) return false;
-      const occupantEscaping =
-        fromPosition !== null &&
-        this.checkCircleBoxCollision(fromPosition, radius, entity.position, BOX_HALF_SIZE);
-      return (
-        !occupantEscaping &&
-        this.checkCircleBoxCollision(position, radius, entity.position, BOX_HALF_SIZE)
-      );
+      return this.shutGateBlocks(entity, position, radius, fromPosition);
     }
     if (entity.type === 'creature') {
       // Creature-creature collision (circle-circle)
@@ -277,7 +266,48 @@ class CollisionDetector {
   }
 
   /**
-   * A creature and a gate (any: see overlapsBlocker): the gate is solid,
+   * The PLAYER and a SHUT gate (plain or door). From outside it is solid.
+   * A gate can also shut on a player already touching it, or in it: it
+   * closes at the press of R when they take one of its keys (blind test 20:
+   * R from the gate's edge, then a walk on THROUGH it with the key), and a
+   * one-way crossing lands them inside their closed partner face. They can
+   * always get out, and never through:
+   *  - CENTRE OUTSIDE the box, body touching it: only out, never deeper
+   *    (enteringGate, a creature's rule). Sliding along the face is allowed.
+   *  - CENTRE INSIDE, the gate shut by a take (its keys are missing: the
+   *    player may hold them): a door is left across its FACING side only,
+   *    its own room's, the side the pole takes across from there (E27); a
+   *    plain gate by the side of the half they stand in, never past its
+   *    middle. (The pole is refused in a plain gate's cell, so no take shuts
+   *    one round the player's centre; the rule stands so nothing else can.)
+   *  - CENTRE INSIDE, shut for any other reason (a one-way arrival): out by
+   *    any side (DESIGN.md: solid from outside, open from within).
+   * @returns {boolean} true if the gate blocks this candidate
+   */
+  static shutGateBlocks(gate, position, radius, fromPosition) {
+    if (!this.checkCircleBoxCollision(position, radius, gate.position, BOX_HALF_SIZE)) return false;
+    if (
+      !fromPosition ||
+      !this.checkCircleBoxCollision(fromPosition, radius, gate.position, BOX_HALF_SIZE)
+    ) {
+      return true;
+    }
+    const inBox = ({ x, z }) =>
+      Math.abs(x - gate.position.x) < BOX_HALF_SIZE &&
+      Math.abs(z - gate.position.z) < BOX_HALF_SIZE;
+    if (!inBox(fromPosition)) return this.enteringGate(gate, position, radius, fromPosition);
+    const out = FACING_STEP[gate.facing];
+    if (!gate.shutByTake || !out) return false;
+    // How far along the way through (positive: the facing side)
+    const along = (p) => (p.x - gate.position.x) * out[0] + (p.z - gate.position.z) * out[1];
+    if (gate.link) return !inBox(position) && along(position) < BOX_HALF_SIZE;
+    const side = along(fromPosition);
+    return side !== 0 && side * along(position) <= 0;
+  }
+
+  /**
+   * A creature and a gate (any: see overlapsBlocker), and the player's
+   * edge against a shut one (shutGateBlocks): the gate is solid,
    * like a wall. One whose body already lies in the box (placed there, or
    * a waystone gate deployed on it) may come OUT, never go deeper: a
    * candidate overlapping the box is refused only if it overlaps it more

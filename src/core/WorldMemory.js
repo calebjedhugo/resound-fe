@@ -35,6 +35,9 @@ let nextKey = 1;
 const states = new Map(); // puzzleId -> Map<entity index, saved state>
 const absorbed = new Map(); // puzzleId -> Set<entity index>
 const released = new Map(); // puzzleId -> Map<key, saved state>
+// E14 (round 25): every gate that has opened in this world ("<puzzleId>:<gateId>"): what an ambient
+// voice waits for (Creature.ambientAfter), kept across prunes; the gate may be in an unloaded area
+const opened = new Set();
 
 const WorldMemory = {
   /**
@@ -144,8 +147,39 @@ const WorldMemory = {
     }
   },
 
+  /** E14 (round 25): gate `gateId` of `puzzleId` has opened (Gate.open, every first opening). */
+  noteOpened(puzzleId, gateId) {
+    if (puzzleId && gateId) opened.add(`${puzzleId}:${gateId}`);
+  },
+
+  /** E14 (round 25): has that gate ever opened in this world? */
+  hasOpened(puzzleId, gateId) {
+    return opened.has(`${puzzleId}:${gateId}`);
+  },
+
+  /**
+   * E25 (round 28): a key was taken from a gate whose area is not loaded: it is built closed, that
+   * key missing (Gate._missing).
+   * @param {string} face - "<puzzleId>:<gateId>"
+   * @param {string} song - the taken creature's (Gate songKey)
+   */
+  closeGate(face, song) {
+    for (const [puzzleId, here] of states) {
+      for (const state of here.values()) {
+        if (state.gateId && `${puzzleId}:${state.gateId}` === face) {
+          Object.assign(state, {
+            isOpen: false,
+            holdUntilMs: -Infinity,
+            missing: [...(state.missing || []), song],
+          });
+        }
+      }
+    }
+  },
+
   /** A new world: nothing has happened yet. */
   reset() {
+    opened.clear();
     states.clear();
     absorbed.clear();
     released.clear();

@@ -1,4 +1,6 @@
+import { worldNow, worldTempo, PULSE_ON, E25_ON } from 'core/worldTime';
 import AudioPrewarm from 'core/AudioPrewarm';
+import WorldMemory from 'core/WorldMemory';
 import gameState from 'core/GameState';
 import ListeningManager from 'core/ListeningManager';
 import HarmonyAnalyzer from 'core/HarmonyAnalyzer';
@@ -19,12 +21,38 @@ import {
   REPULSION_FORCE_STRENGTH,
   ELEVATION_HEIGHT,
   PUSH_MAX_STEP,
+  RELEASE_LATE_GRACE_BEATS,
 } from 'core/constants';
 import { getFloorY, getEffectiveElevation } from 'core/ElevationMovement';
 import Entity from 'entities/Entity';
 import CreatureLook from 'entities/CreatureLook';
 import { createCreatureVoice } from 'core/creatureVoice';
 import { pushAhead } from 'core/CreaturePush';
+import isSoundingSource from 'core/sounding';
+
+// E17 stand-in for the held line until resound-sound has Theremin.hold():
+// this many tied whole notes, struck again when they run out (sound only:
+// a drone's note events go to no one; _updateDrone reports it on the bar)
+// E6 PROTOTYPE knob (round 20): E6=0 = today's (forces through a song's rests)
+const E6_ON = !(typeof process !== 'undefined' && process.env && process.env.E6 === '0');
+// round 24 prototype knob: RELEASE_GRACE=0 = a release's first drift into an open field hushes (round 23)
+const RELEASE_GRACE_OFF =
+  typeof process !== 'undefined' && process.env && process.env.RELEASE_GRACE === '0';
+const DRONE_HOLD_WHOLES = 64;
+// round 25 knob (comparisons only): E25R24=1 = a hush only fades what sounds (stopAll): the song's
+// loop goes on and its later notes still reach the gates (round 24's code)
+const HUSH_R24 = typeof process !== 'undefined' && process.env && process.env.E25R24 === '1';
+
+/**
+ * E17: the first world bar line a drone constructed at `beat` is reported
+ * on: the bar line just past if `beat` is within RELEASE_LATE_GRACE_BEATS
+ * of it (as a released creature's beat: core/AbsorbManager releaseBeatFor),
+ * else the next one. A level built at beat 0 reports at 0.
+ */
+export function droneFirstBar(beat) {
+  const bar = Math.floor(beat / 4 + 1e-9) * 4;
+  return beat - bar < RELEASE_LATE_GRACE_BEATS ? bar : bar + 4;
+}
 
 // A pushed creature's collision rules on top of its own (Creature.push,
 // CollisionDetector.checkCollision): the player pushing it is not in its way
@@ -59,6 +87,8 @@ function nextBeatInPhase(beat, phase, interval) {
 class Creature extends Entity {
   constructor(position, data = {}) {
     super('creature', position, data);
+    // E25 (round 23): the beat it was placed in the world (built, rebuilt; wake() for a release)
+    this._e25PlacedBeat = gameState.musicalClock ? gameState.musicalClock.getCurrentBeat() : 0;
 
     // Validate required data
     if (!data.song || !Array.isArray(data.song) || data.song.length === 0) {
@@ -67,15 +97,17 @@ class Creature extends Entity {
 
     // Song data
     this.song = data.song;
-    this.interval = data.interval || 8; // Quarter notes between song STARTS
+    // E17: a DRONE holds one pitch from the moment it exists until taken;
+    // its interval, phase and firstSingBeat are ignored (period 4)
+    this.drone = Boolean(data.drone);
+    this.interval = this.drone ? 4 : data.interval || 8; // Quarter notes between song STARTS
     // The beats between its song starts as it sings: its interval, or — a
     // song as long as that or longer — the song itself, rounded up to a
     // whole beat (it sings back to back, on the beat). Its schedule keeps
     // to this grid: a song that ends late never pushes the next one later
-    this.period = Math.max(
-      this.interval,
-      Math.ceil(SongMatcher.targetTimeline(this.song).totalBeats - 1e-9)
-    );
+    this.period = this.drone
+      ? 4
+      : Math.max(this.interval, Math.ceil(SongMatcher.targetTimeline(this.song).totalBeats - 1e-9));
     // How late (beats) a song may start and still be drawn back onto the
     // grid: its first note's length (any later and its notes would bunch)
     this._snapLimitBeats = firstElementBeats(this.song);
@@ -89,7 +121,12 @@ class Creature extends Entity {
     this.elevation = Math.round(this.position.y / ELEVATION_HEIGHT);
 
     // Movement properties
-    this.maxSpeed = data.maxSpeed || DEFAULT_CREATURE_MAX_SPEED;
+    // E3 (round 24 prototype): explicit, so `maxSpeed: 0` = heavy (never moved by forces; pushes still move it, R4)
+    this.maxSpeed = data.maxSpeed ?? DEFAULT_CREATURE_MAX_SPEED;
+    // E3 (round 17): an ANCHORED creature is part of its room: no force moves
+    // it, no push moves it (it blocks the player like a wall), and the pole
+    // never takes it (it bounces off, AbsorbManager)
+    this.anchored = Boolean(data.anchored);
     this.velocity = { x: 0, z: 0 };
     this.forces = []; // Accumulated forces from sound sources
 
@@ -133,18 +170,33 @@ class Creature extends Entity {
     this.instrument.noteCallback = (noteEvent) => {
       // Once the pole has it, nothing more of its song reaches anyone
       if (this.silenced) return;
+      // E25 (round 25): nor once hushed (a straggler the stopped loop still plays reports nothing)
+      if (this.hushed && !HUSH_R24) return;
+      // E17: a drone's held line is sound only (_updateDrone reports it)
+      if (this.drone) return;
 
+      // E24 (round 20): stamped in world ms (the pulse's time axis, core/worldTime)
+      if (PULSE_ON && gameState.musicalClock && Number.isFinite(noteEvent.timestamp)) {
+        const past = Math.max(0, Date.now() - noteEvent.timestamp);
+        // eslint-disable-next-line no-param-reassign
+        noteEvent.timestamp = worldNow() - (past * gameState.musicalClock.tempo) / worldTempo();
+      }
       // Track current note for harmony analysis
       this.currentNote = noteEvent;
 
       // The look lights up (and flares) on every onset
       this.noteOn(noteEvent);
 
+      // E14 (round 25): an ambient voice's notes reach no listener (no gate, fountain or door)
+      if (this.ambient) return;
+
       // Sound carries as far as its source's audible range
       noteEvent.sourceRange = this.audibleRange;
 
       // Tag the emitting area so seam routing applies the doorway model
       noteEvent.sourceArea = this.area;
+      // E23 (round 19): the creature itself (gates count it by the side it is on)
+      noteEvent.sourceEntity = this;
 
       // Emit to listening manager
       ListeningManager.emitNote(noteEvent);
@@ -167,6 +219,18 @@ class Creature extends Entity {
     // song is: update)
     if (typeof data.firstSingBeat === 'number') {
       this.nextSingBeat = data.firstSingBeat;
+      // E25 (round 24): the release's grace runs to the end of the song it sings first
+      this._e25ReleaseSing = data.firstSingBeat;
+    }
+    // E17: sounding from this frame (its currentNote never changes until it
+    // is taken: no restrike, no gap); reported to timed gates on every world
+    // bar line from droneFirstBar
+    if (this.drone) {
+      const first = this.song.flat().find((n) => n && n.pitch);
+      this.dronePitch = first ? first.pitch : null;
+      this.currentNote = { pitch: this.dronePitch, length: '1/1', drone: true };
+      this.nextSingBeat = droneFirstBar(currentBeat);
+      this._droneLineStarted = false;
     }
 
     // Can the pole reach it from the player? (active area, absorbRange, in
@@ -187,13 +251,124 @@ class Creature extends Entity {
     // while any is
     this.hushCount = 0;
 
+    // E14 (round 25): an AMBIENT voice sings for the player only: no gate or fountain hears it by
+    // any path, it is no force source and feels none, the pole cannot take it and it is no body
+    // (no collision, no push, it blocks no release). `ambientAfter` (a gate id of its own area, or
+    // {puzzleId, gateId}): hidden and silent until that gate has first opened (WorldMemory keeps
+    // every first opening of the world), then it sings from its next period start on its phase
+    this.ambient = Boolean(data.ambient);
+    this.ambientAfter = this.ambient && data.ambientAfter ? data.ambientAfter : null;
+    this.ambientWaiting = this.ambientAfter !== null;
+    this._ambientPhase = typeof data.phase === 'number' ? data.phase : 0;
+    // its first song after the trigger starts on the next beat on its phase modulo `ambientLock`
+    // (beats; default its period): 4 = the next world bar, 6 = the next canon cycle
+    this._ambientLock = data.ambientLock > 0 ? data.ambientLock : this.period;
+
     this.createMesh();
+    if (this.ambientWaiting && this.mesh) this.mesh.visible = false;
 
     // Register as listener for harmony-based movement
     ListeningManager.registerListener(this);
 
-    // Its first song's notes are built ahead, like every later song's
-    this.prepareNextSong();
+    // Its first song's notes are built ahead, like every later song's (an ambient voice still
+    // waiting for its gate builds nothing yet)
+    if (!this.ambientWaiting) this.prepareNextSong();
+  }
+
+  /** E14 (round 25): has the gate an ambient voice waits for opened (ever, in this world)? */
+  ambientTriggerOpen() {
+    const t = this.ambientAfter;
+    if (!t) return true;
+    const puzzleId = typeof t === 'string' ? this.area && this.area.id : t.puzzleId;
+    const gateId = typeof t === 'string' ? t : t.gateId;
+    if (!puzzleId || !gateId) return false;
+    if (WorldMemory.hasOpened(puzzleId, gateId)) return true;
+    // a face open from the start (alwaysOpen) never calls open(): read the loaded gate
+    const areas = gameState.world && gameState.world._areas;
+    const area = areas && areas.get ? areas.get(puzzleId) : null;
+    const gate =
+      area && area.entityManager
+        ? area.entityManager.getByType('gate').find((g) => g.gateId === gateId)
+        : null;
+    return Boolean(gate && gate.isOpen);
+  }
+
+  /**
+   * E14 (round 25): an ambient voice's frame before the singing: while it waits it is hidden,
+   * silent and out of reach (returns true: nothing more this frame); the frame its gate is first
+   * seen open it shows and is scheduled from its next period start on its phase (a drone: the
+   * next bar line).
+   */
+  _ambientWaits() {
+    if (!this.ambientWaiting) return false;
+    if (!this.ambientTriggerOpen()) {
+      this.isAbsorbable = false;
+      this.reachScore = Infinity;
+      this.updateAbsorbState();
+      if (this.mesh) this.mesh.visible = false;
+      return true;
+    }
+    this.ambientWaiting = false;
+    const beat = gameState.musicalClock.getCurrentBeat();
+    this.nextSingBeat = this.drone
+      ? droneFirstBar(beat)
+      : nextBeatInPhase(beat, this._ambientPhase % this._ambientLock, this._ambientLock);
+    if (this.mesh) this.mesh.visible = true;
+    if (!this.drone) this.prepareNextSong();
+    return false;
+  }
+
+  /** E17: sounding now? A drone: from creation/release until taken. */
+  isSounding() {
+    if (this.hushed) return false; // E25 (round 20)
+    if (this.drone) return !this.silenced && Boolean(this.dronePitch);
+    if (!this.currentNote || !this.instrument.playbackState.isPlaying) return false;
+    // E6 (round 20, a fix): only while that note actually sounds, not through the rest after it
+    // (side agent A's rule: one of its recorded notes not yet past its end + 0.08 beat)
+    if (E6_ON && gameState.musicalClock) {
+      const beat = gameState.musicalClock.getCurrentBeat();
+      return this.soundingNotes.some((n) => n.endBeat + 0.08 > beat);
+    }
+    return true;
+  }
+
+  /**
+   * E17: a drone's frame. Its held line kept going (the stand-in restrikes
+   * it when its tied run ends), and on each world bar line it passes, one
+   * whole note reported to the listeners, stamped at the bar line: the only
+   * thing timed gates hear of it. A stall past several bar lines reports
+   * the latest only.
+   * @param {number} currentBeat
+   */
+  _updateDrone(currentBeat) {
+    if (!this.dronePitch) return;
+    if (!this._droneLineStarted || !this.instrument.playbackState.isPlaying) {
+      this._droneLineStarted = true;
+      const run = [];
+      for (let i = 0; i < DRONE_HOLD_WHOLES; i += 1) {
+        let tie = 'continue';
+        if (i === 0) tie = 'start';
+        else if (i === DRONE_HOLD_WHOLES - 1) tie = 'stop';
+        run.push({ pitch: this.dronePitch, length: '1/1', tie });
+      }
+      this.instrument.play({ data: run, tempo: gameState.musicalClock.tempo, basis: 4 });
+    }
+    if (currentBeat < this.nextSingBeat) return;
+    const barBeat = Math.max(this.nextSingBeat, Math.floor(currentBeat / 4 + 1e-9) * 4);
+    this.nextSingBeat = barBeat + 4;
+    if (this.ambient) return; // E14 (round 25): reported to no one
+    ListeningManager.emitNote({
+      pitch: this.dronePitch,
+      length: '1/1',
+      durationBeats: 4,
+      timestamp: worldNow() - (Math.max(0, currentBeat - barBeat) * 60000) / worldTempo(),
+      source: this.instrument.id,
+      sourcePosition: this.position,
+      sourceRange: this.audibleRange,
+      sourceArea: this.area,
+      sourceEntity: this, // E23 (round 19)
+      drone: true,
+    });
   }
 
   createMesh() {
@@ -214,12 +389,33 @@ class Creature extends Entity {
   update(deltaTime) {
     // Skip if no musical clock initialized
     if (!gameState.musicalClock) return;
+    // E14 (round 25): an ambient voice waiting for its gate does nothing
+    if (this.ambient && this._ambientWaits()) return;
 
     if (this.silenced) {
       // Being drawn into the pole: it only looks (the pole deforms it), out
       // of reach of a second absorb, singing nothing and going nowhere
       this.isAbsorbable = false;
       this.reachScore = Infinity;
+      this.updateAbsorbState();
+      this.updateLook(deltaTime);
+      return;
+    }
+
+    // E25 (round 20): HUSHED (it drifted toward a solved gate's ear): silent and still until the
+    // pole takes it (a release builds a new creature from its spec: singing again)
+    if (this.hushed) {
+      this.currentNote = null;
+      this.soundingNotes.length = 0;
+      this.velocity.x = 0;
+      this.velocity.z = 0;
+      this.forces.length = 0;
+      // round 22 (fault 10.3): its reach is re-derived like any creature's (it used to keep its
+      // last flag: a creature hushed out of reach could never be taken, one hushed in reach stayed
+      // takeable from anywhere, even another area)
+      const inActive = !this.area || this.area === gameState.activeArea;
+      const d = inActive ? getDistance(this.position, gameState.player.position) : Infinity;
+      this._deriveReach(inActive, d);
       this.updateAbsorbState();
       this.updateLook(deltaTime);
       return;
@@ -237,7 +433,24 @@ class Creature extends Entity {
     // stall janks, it never drops a note — and drawn back by that half: a
     // back-to-back singer catches up over its next songs, one with a gap
     // is on the grid again at once.
-    if (currentBeat >= this.nextSingBeat && !this.instrument.playbackState.isPlaying) {
+    if (this.drone) {
+      this._updateDrone(currentBeat);
+    } else if (
+      currentBeat >= this.nextSingBeat &&
+      this.instrument.playbackState.isPlaying &&
+      (typeof process !== 'undefined' && process.env && process.env.E24SONG) !== '0' &&
+      this._songTempo &&
+      gameState.musicalClock.tempo > this._songTempo * 1.0005
+    ) {
+      // R21 STUDY C PROTOTYPE (E24SONG=1): a song laid out at a slower pulse that is still
+      // sounding when its successor is due (the pulse rose while it sang) is cut off there, so
+      // the next song starts on its beat (only the tail of its last note is lost)
+      this.instrument.stop();
+      this.__e24Cuts = (this.__e24Cuts || 0) + 1;
+    }
+    if (this.drone) {
+      // (handled above)
+    } else if (currentBeat >= this.nextSingBeat && !this.instrument.playbackState.isPlaying) {
       const lateBeats = currentBeat - this.nextSingBeat;
       this.sing(Math.min(lateBeats, this._snapLimitBeats / 2));
       this.nextSingBeat += this.period;
@@ -267,19 +480,11 @@ class Creature extends Entity {
       // doorway: a creature audible through a door (neighbor area OR an
       // in-level teleport) must be approached on its own side. And it must
       // be in front of the player, in sight (core/poleReach)
-      this.reachScore =
-        inActiveArea && direct <= this.absorbRange ? reachScore(this, direct) : Infinity;
-      this.isAbsorbable = this.reachScore < Infinity;
+      this._deriveReach(inActiveArea, direct);
     } else {
       // Too far - silence
       this.instrument.updateVolume(0);
-      this.isAbsorbable = false;
-      this.reachScore = Infinity;
-    }
-    // Still pouring out of the pole: not yet within its reach
-    if (this.held) {
-      this.isAbsorbable = false;
-      this.reachScore = Infinity;
+      this._deriveReach(false, Infinity);
     }
 
     // Keep the absorbable list (key hint, R, the range badge) current
@@ -288,8 +493,9 @@ class Creature extends Entity {
     // Visual "now singing" cue (audio has no visual equivalent otherwise)
     this.updateLook(deltaTime);
 
-    // Out of the pole only once the pole is back (wake): no physics before
-    if (this.held) return;
+    // Out of the pole only once the pole is back (wake): no physics before; an ambient voice
+    // (E14) feels no force and never moves
+    if (this.held || this.ambient) return;
 
     // Force-based movement: CREATURE_PHYSICS_PASSES full-deltaTime passes,
     // recomputing forces between passes (a source's pull changes as the
@@ -317,6 +523,7 @@ class Creature extends Entity {
       midi: midiOf(noteEvent.pitch),
       endBeat: beat + beats,
     });
+
     if (this.look) this.look.noteOn();
   }
 
@@ -352,7 +559,12 @@ class Creature extends Entity {
     // Drop notes that have ended (musical clock), or all of them once the
     // instrument has stopped (song over, stop, dispose) — filtered in place
     const notes = this.soundingNotes;
-    if (!this.instrument.playbackState.isPlaying) {
+    if (this.drone) {
+      // E17: lit while it sounds, no per-bar flare (its one note never ends)
+      if (notes.length === 0 && this.isSounding()) {
+        notes.push({ midi: midiOf(this.dronePitch), endBeat: Infinity });
+      }
+    } else if (!this.instrument.playbackState.isPlaying) {
       notes.length = 0;
     } else if (notes.length > 0) {
       const beat = gameState.musicalClock.getCurrentBeat();
@@ -369,7 +581,12 @@ class Creature extends Entity {
     const sounding = notes.length > 0;
     let harmony = null;
     let luminosity = null; // silent: the look keeps its last
-    if (sounding) {
+    if (this.hushed) {
+      // round 24: a hushed creature shows its OWN colour (its song's pitches alone: never the white
+      // of a creature that has not sung, and the same after a rebuild)
+      harmony = this.ownHarmony();
+      luminosity = this._ownLum;
+    } else if (sounding) {
       // Own notes first, then heard: the order messiaenColour ranks
       // reflections in (memoized — the same harmony is a cache hit)
       const chord = this._chord;
@@ -401,6 +618,7 @@ class Creature extends Entity {
       return { ...element, offset: -lateMs };
     };
 
+    this._songTempo = clock.tempo;
     this.instrument
       .play({
         data: lateMs > 0 ? this.song.map(snap) : this.song,
@@ -418,7 +636,7 @@ class Creature extends Entity {
    */
   prepareNextSong() {
     const clock = gameState.musicalClock;
-    if (!clock) return;
+    if (!clock || this.drone) return;
     const beats = Math.max(0, this.nextSingBeat - clock.getCurrentBeat());
     AudioPrewarm.prepareSong(this.instrument, this.song, clock.beatsToMs(beats), clock.tempo);
   }
@@ -430,6 +648,21 @@ class Creature extends Entity {
     if (this.instrument) {
       this.instrument.stop();
     }
+  }
+
+  /**
+   * Within the pole's reach? (round 22: one rule for a singing and a hushed creature)
+   * Absorbing takes real proximity, never a doorway, in front of the player, in sight
+   * (core/poleReach); never anchored (E3: its would-be score kept for the bounce), never while
+   * still pouring out of the pole (held).
+   */
+  _deriveReach(inActiveArea, direct) {
+    this.reachScore =
+      inActiveArea && direct <= this.absorbRange ? reachScore(this, direct) : Infinity;
+    this.anchoredScore = this.anchored ? this.reachScore : Infinity;
+    // E14 (round 25): the pole never takes an ambient voice
+    if (this.anchored || this.held || this.ambient) this.reachScore = Infinity;
+    this.isAbsorbable = this.reachScore < Infinity;
   }
 
   /** Keep gameState.absorb.inRange in step with isAbsorbable. */
@@ -444,6 +677,25 @@ class Creature extends Entity {
   }
 
   /**
+   * Round 24: the Messiaen colour of its own song alone (every pitch it sings, in order) and that
+   * song's register lightness: what a hushed creature shows. Memoized (the song never changes).
+   * @returns {object} messiaenColour's answer
+   */
+  ownHarmony() {
+    if (!this._ownHarmony) {
+      const midis = [];
+      const walk = (n) => {
+        if (Array.isArray(n)) n.forEach(walk);
+        else if (n && n.pitch) midis.push(midiOf(n.pitch));
+      };
+      walk(this.song);
+      this._ownHarmony = messiaenColourCached(midis);
+      this._ownLum = registerLuminosity(midis);
+    }
+    return this._ownHarmony;
+  }
+
+  /**
    * Everything needed to build this creature again, identically, somewhere
    * else (a slot of the tape holds one; core/WorldMemory keeps one per
    * released creature): its song and timing, range, body, speed, its VOICE
@@ -454,15 +706,24 @@ class Creature extends Entity {
    */
   toSpec() {
     const { interval, period } = this;
-    return {
+    const spec = {
       song: this.song,
       interval,
       audibleRange: this.audibleRange,
       size: this.size,
       maxSpeed: this.maxSpeed,
       voice: this.instrument.getVoice(),
-      phase: ((this.nextSingBeat % period) + period) % period,
+      // E14 (round 25): an ambient voice still waiting keeps the phase it was written with
+      phase: this.ambientWaiting
+        ? this._ambientPhase
+        : ((this.nextSingBeat % period) + period) % period,
     };
+    if (this.drone) {
+      spec.drone = true;
+      delete spec.phase;
+    }
+    if (this.anchored) spec.anchored = true;
+    return spec;
   }
 
   /**
@@ -478,6 +739,11 @@ class Creature extends Entity {
       position: { ...this.position },
       elevation: this.elevation,
       velocity: { ...this.velocity },
+      // E25 (round 20)
+      frozenBy: this._frozenBy ? [...this._frozenBy] : [],
+      hushed: Boolean(this.hushed),
+      // E14 (round 25): an ambient voice already singing comes back singing on its phase
+      ambientTriggered: Boolean(this.ambient && !this.ambientWaiting),
     };
   }
 
@@ -489,6 +755,15 @@ class Creature extends Entity {
    */
   restoreState(state) {
     if (typeof state.elevation === 'number') this.elevation = state.elevation;
+    if (Array.isArray(state.frozenBy) && state.frozenBy.length)
+      this._frozenBy = new Set(state.frozenBy);
+    if (state.hushed) this.hush(null, true);
+    if (state.ambientTriggered && this.ambientWaiting) {
+      // E14 (round 25): rebuilt singing, on the phase its spec kept (not re-triggered from its lock)
+      this.ambientWaiting = false;
+      if (this.mesh) this.mesh.visible = true;
+      if (!this.drone) this.prepareNextSong();
+    }
     if (state.velocity) {
       this.velocity.x = state.velocity.x || 0;
       this.velocity.z = state.velocity.z || 0;
@@ -523,6 +798,21 @@ class Creature extends Entity {
   wake() {
     if (!this.held || this.silenced) return;
     this.held = false;
+    // E25 (round 23): placed in the world now: no gate's watch hushes it this frame
+    this._e25PlacedBeat = gameState.musicalClock ? gameState.musicalClock.getCurrentBeat() : 0;
+    // E25 (round 24): A RELEASE IS NOT A DRIFT. Until the song it sings first after the release has
+    // ended (its first sing beat + that song's length; a drone: its first bar), a drift into an
+    // open gate's field is no entry: no watch and no drift hushes it, and at the grace's end it is
+    // simply where it is (inside a field: already there, never hushed for it). A push still hushes.
+    if (E25_ON && !RELEASE_GRACE_OFF && typeof this._e25ReleaseSing === 'number') {
+      const length = this.drone ? 4 : SongMatcher.targetTimeline(this.song).totalBeats;
+      const first = this.drone
+        ? Math.max(this._e25ReleaseSing, this._e25PlacedBeat)
+        : this._e25ReleaseSing;
+      this._e25GraceUntil = first + length;
+      this._e25PlacedBeat = Math.max(this._e25PlacedBeat, this._e25GraceUntil);
+      this._e25ReleaseSing = null;
+    }
   }
 
   /**
@@ -535,7 +825,7 @@ class Creature extends Entity {
     this.forces.length = 0;
 
     // Only react if we're currently singing
-    if (!this.currentNote || !this.instrument.playbackState.isPlaying) {
+    if (!this.isSounding()) {
       return;
     }
 
@@ -612,12 +902,7 @@ class Creature extends Entity {
       const entity = localEntities[i];
       // Skip self; skip anything without a playing instrument and a current
       // note. Use the entity's size if available, otherwise the default.
-      if (
-        entity.id !== this.id &&
-        entity.instrument &&
-        entity.instrument.playbackState.isPlaying &&
-        entity.currentNote
-      ) {
+      if (entity.id !== this.id && entity.instrument && isSoundingSource(entity)) {
         visit(entity.currentNote, entity.position, entity.size || DEFAULT_CREATURE_SIZE);
       }
     }
@@ -638,6 +923,85 @@ class Creature extends Entity {
    */
   updateMovement(deltaTime) {
     const elevationGrid = this.area ? this.area.elevationGrid : gameState.elevationGrid;
+    // E25 (round 20): a key of an open gate is FROZEN: no force moves it (the player's push still does)
+    if (E25_ON && this._frozenBy && this._frozenBy.size > 0) {
+      this.forces.length = 0;
+      this.velocity.x = 0;
+      this.velocity.z = 0;
+    }
+    // E25: where it stood before this pass (a drift toward a solved gate's ear is undone and hushes it)
+    const e25From = E25_ON
+      ? { x: this.position.x, y: this.position.y, z: this.position.z, elevation: this.elevation }
+      : null;
+    try {
+      this._updateMovementInner(deltaTime, elevationGrid);
+    } finally {
+      if (e25From) this._e25AfterMove(e25From, true);
+    }
+  }
+
+  /** E25 (round 20): a move (drift or push) that brought it into a solved gate's ear hushes it there */
+  _e25AfterMove(from, drift = false) {
+    if (this.hushed || this.held || this.silenced || !this.area) return;
+    // round 24: a drift inside its release's grace is no entry (wake); a push always is
+    if (
+      drift &&
+      this._e25GraceUntil !== undefined &&
+      gameState.musicalClock &&
+      gameState.musicalClock.getCurrentBeat() < this._e25GraceUntil
+    )
+      return;
+    if (from.x === this.position.x && from.z === this.position.z) return;
+    // round 21: `from` carries its y (getDistance is 3D): without it every move inside an open
+    // gate's field read as an entry (NaN distance) and hushed (a release that moved at all)
+    for (const g of this.area.entities) {
+      if (g.type !== 'gate' || !g.isOpen || g.alwaysOpen || typeof g.e25HearsAt !== 'function')
+        continue;
+      if (this._frozenBy && this._frozenBy.has(g.e25Key())) continue;
+      if (!g.e25HearsAt(this, this.position) || g.e25HearsAt(this, from)) continue;
+      // stops where it was (outside the ear), silent and still
+      this.position.x = from.x;
+      this.position.y = from.y;
+      this.position.z = from.z;
+      this.elevation = from.elevation;
+      this.hush(g);
+      return;
+    }
+  }
+
+  /** E25 (round 20): silent and still until the pole takes it */
+  hush(byGate = null, instant = false) {
+    if (this.hushed) return;
+    this.hushed = true;
+    this.hushedBy = byGate ? byGate.e25Key() : null;
+    // round 24: it shows hushed (CreatureLook: a still pebble in its OWN colour), and the gate that
+    // hushed it shows its edges once in that colour (which gate did it)
+    if (this.look && this.look.setHushed) this.look.setHushed(true, instant);
+    if (byGate && !instant && typeof byGate.flashHush === 'function')
+      byGate.flashHush(this.ownHarmony().main);
+    // round 25: STOP the song (its loop ends; stop() fades what sounds as stopAll(0.05) did), and the
+    // note callback reports nothing more: a hushed creature's later notes reach no gate
+    if (this.instrument && typeof this.instrument.stop === 'function' && !HUSH_R24)
+      this.instrument.stop();
+    else if (this.instrument && typeof this.instrument.stopAll === 'function')
+      this.instrument.stopAll(0.05);
+    this.currentNote = null;
+    this.soundingNotes.length = 0;
+    this.velocity.x = 0;
+    this.velocity.z = 0;
+    this.forces.length = 0;
+    this.placeMesh();
+  }
+
+  _updateMovementInner(deltaTime, elevationGrid) {
+    // E3: an anchored creature never moves
+    if (this.anchored) {
+      this.forces.length = 0;
+      this.velocity.x = 0;
+      this.velocity.z = 0;
+      this.placeMesh();
+      return;
+    }
 
     // At rest, a pass changes nothing: with no force and no velocity the
     // move is zero, so collision can only zero a velocity that is already
@@ -767,7 +1131,20 @@ class Creature extends Entity {
    * @returns {boolean} whether it moved at all
    */
   push(dx, dz) {
-    if (this.held || this.silenced || this._pushing) return false;
+    if (!E25_ON || this._pushing) return this._pushInner(dx, dz);
+    const from = {
+      x: this.position.x,
+      y: this.position.y,
+      z: this.position.z,
+      elevation: this.elevation,
+    };
+    const moved = this._pushInner(dx, dz);
+    if (moved) this._e25AfterMove(from);
+    return moved && !this.hushed;
+  }
+
+  _pushInner(dx, dz) {
+    if (this.held || this.silenced || this._pushing || this.anchored) return false;
     const length = Math.hypot(dx, dz);
     if (length === 0) return false;
     const elevationGrid = this.area ? this.area.elevationGrid : gameState.elevationGrid;

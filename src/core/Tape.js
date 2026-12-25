@@ -48,14 +48,16 @@ class Tape {
    * is that new slot already). -1 when the strip is full (TAPE_SLOT_CAP) and
    * the cursor slot taken. Only an absorb that is going ahead calls this:
    * it may grow the strip.
+   * @param {boolean} [pastCap] - from an open door's cell: a full strip grows
+   *   too, so a body in the only way out can always be taken (never a soft-lock)
    * @returns {number}
    */
-  static slotForAbsorb() {
+  static slotForAbsorb(pastCap = false) {
     const { player } = gameState;
     if (!player.inventory[player.activeSlot]) return player.activeSlot;
     const last = player.inventory.length - 1;
     if (player.inventory[last]) {
-      if (player.inventory.length >= TAPE_SLOT_CAP) return -1;
+      if (player.inventory.length >= TAPE_SLOT_CAP && !pastCap) return -1;
       player.inventory.push(null);
     }
     player.activeSlot = player.inventory.length - 1;

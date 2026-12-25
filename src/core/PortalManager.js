@@ -35,6 +35,7 @@
  *   (up to the midpoint AT the door), so tempo is continuous across a
  *   crossing. Mismatched links already draw an editor warning.
  */
+import { PULSE_ON } from 'core/worldTime';
 import * as THREE from 'three';
 import PuzzleLoader from 'core/PuzzleLoader';
 import PortalView from 'core/PortalView';
@@ -42,6 +43,7 @@ import ListeningManager from 'core/ListeningManager';
 import AudioPrewarm from 'core/AudioPrewarm';
 import WorldMemory from 'core/WorldMemory';
 import gameState from 'core/GameState';
+import isSounding from 'core/sounding';
 import {
   WORLD_SCALE,
   ELEVATION_HEIGHT,
@@ -59,6 +61,7 @@ import {
   clipQuad,
   sphereInPlanes,
   viewPlanes,
+  portalMapping,
 } from 'core/portalMath';
 import { getDistance } from 'core/utils';
 import { NO_CLIP_PLANES, createSceneTarget } from 'core/passContext';
@@ -136,6 +139,92 @@ function waystoneAtGate(area, gate) {
         Math.abs(c.position.y - gate.position.y) < 0.01 &&
         Math.abs(c.position.z - gate.position.z) < 0.01
     );
+}
+
+// E24 (round 20): how fast the pulse may change (fraction of itself per beat)
+const TEMPO_SLEW = 0.1;
+// E26 (round 22): doors that turn (opt-in: `turns: true` on both faces). Quarter turns (clockwise, N -> E -> S -> W) carrying the way into
+// `gate` (the opposite of its facing) onto `partner`'s facing: 0 for a pair with opposite facings
+const FACING_ORDER = ['north', 'east', 'south', 'west'];
+export function doorTurn(gate, partner) {
+  // opt-in on BOTH faces: older levels pair faces with arbitrary facings (the editor's default north)
+  if (!gate.turns || !partner.turns) return 0;
+  const a = FACING_ORDER.indexOf(OPPOSITE_FACING[gate.facing]);
+  const b = FACING_ORDER.indexOf(partner.facing);
+  if (a < 0 || b < 0) return 0;
+  return (b - a + 4) % 4;
+}
+export function turnedFacing(facing, turn) {
+  const i = FACING_ORDER.indexOf(facing);
+  return i < 0 || !turn ? facing : FACING_ORDER[(i + turn) % 4];
+}
+/** The yaw change (radians, yaw 0 = north) of walking through gate -> partner (portalMapping's theta) */
+function turnAngle(gateFacing, partnerFacing) {
+  const os = FACING_VECTORS[gateFacing];
+  const op = FACING_VECTORS[partnerFacing];
+  return Math.atan2(op.x, op.z) - Math.atan2(-os.x, -os.z);
+}
+// knob (round 22 prototype): PULSE_WAKE=0 = no wake on a pulse move (round 21's behaviour)
+const PULSE_WAKE_OFF =
+  typeof process !== 'undefined' && process.env && process.env.PULSE_WAKE === '0';
+
+/**
+ * E24 (round 20): the pulse at a world position of an area: its `tempoPath`
+ * (cells: [{at:[x,z], tempo}, ...], a polyline; the tempo interpolated
+ * geometrically along the segment nearest the position, clamped at its
+ * ends) or its `tempo` (default 120, as today).
+ */
+export function tempoAt(area, pos) {
+  const puzzle = area && area.puzzle;
+  const base = (puzzle && puzzle.tempo) || 120;
+  const path = PULSE_ON && puzzle && Array.isArray(puzzle.tempoPath) ? puzzle.tempoPath : null;
+  if (!path || path.length === 0 || !pos) return base;
+  if (path.length === 1) return path[0].tempo;
+  const px = pos.x / WORLD_SCALE;
+  const pz = pos.z / WORLD_SCALE;
+  let best = Infinity;
+  let tempo = base;
+  for (let i = 0; i + 1 < path.length; i += 1) {
+    const [ax, az] = path[i].at;
+    const [bx, bz] = path[i + 1].at;
+    const vx = bx - ax;
+    const vz = bz - az;
+    const len2 = vx * vx + vz * vz;
+    const u = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / len2)) : 0;
+    const d = Math.hypot(ax + u * vx - px, az + u * vz - pz);
+    if (d < best - 1e-9) {
+      best = d;
+      tempo = path[i].tempo * (path[i + 1].tempo / path[i].tempo) ** u;
+    }
+  }
+  return tempo;
+}
+
+// knob (round 25 prototype): BLEND=r24 = round 24's door blend (3D distance to the face, the one
+// strongest door, no first-frame start)
+const BLEND_R24 = typeof process !== 'undefined' && process.env && process.env.BLEND === 'r24';
+
+/**
+ * E24 (round 25): how far the pulse at `pos` (world) leans toward the area across door face `gate`,
+ * 0..1. In the face's frame (2D, world units): s along its facing (its own room's side positive)
+ * from the cell's CENTRE plane, l across it. Mirrored about the cell's back edge (s < -half: one cell
+ * behind the centre reads as the centre), d = s on the facing side (the lateral excess past the cell
+ * added as a hypotenuse), d = s + the lateral excess behind it; blend = 0.5 (1 - d / radius), clamped
+ * to 0..1. A crossing maps an offset o in one cell to the mirrored offset in the partner's (s -> -s,
+ * |l| kept), so blend(trigger) + blend'(arrival) = 1: the pulse is the same on both sides.
+ * @returns {number}
+ */
+export function doorBlend(gate, pos, radius) {
+  const v = FACING_VECTORS[gate.facing] || FACING_VECTORS.north;
+  const half = WORLD_SCALE / 2;
+  const dx = pos.x - gate.position.x;
+  const dz = pos.z - gate.position.z;
+  const s = dx * v.x + dz * v.z;
+  const l = Math.abs(dx * -v.z + dz * v.x);
+  const a = s >= -half ? s : -2 * half - s;
+  const e = Math.max(0, l - half);
+  const d = a >= 0 ? Math.hypot(a, e) : a + e;
+  return 0.5 * Math.max(0, Math.min(2, 1 - d / radius));
 }
 
 class PortalManager {
@@ -246,6 +335,7 @@ class PortalManager {
   reset() {
     // A new world: nothing has happened in it yet
     WorldMemory.reset();
+    this._pulseRef = 0; // E24 round 22: the pulse's wake reference starts afresh
     this._generation += 1;
     this._disposeViews();
     this._newViews = [];
@@ -293,6 +383,8 @@ class PortalManager {
     gameState.initMusicalClock((puzzleData && puzzleData.tempo) || 120);
     const area = PuzzleLoader.buildArea(puzzleData);
     this._areas.set(area.id, area);
+    // E19: the world-entry area is heard from its start, not woken
+    this._earAreas = new Set([area.id]);
     this._setActiveArea(area);
     PuzzleLoader.placePlayerAtStart(puzzleData, gameState);
     this._afterActiveChange();
@@ -315,11 +407,15 @@ class PortalManager {
    * pairs (one door, two faces) and the tempo gradient.
    */
   updateAreas(deltaTime) {
+    // E19 (round 27): a world's first pulse is set BEFORE anything sings in it, so no first song is
+    // laid out at the level's tempo and then judged at another (a deep link into the Return flashed R1
+    // at beat 2.0). Where the level's tempo is the pulse at the entry (every route), nothing changes
+    if (PULSE_ON && !BLEND_R24 && !this._pulseRef) this._updateTempoGradient(deltaTime);
     for (const area of this._areas.values()) {
       area.update(deltaTime);
     }
     this._mirrorDoorPairs();
-    this._updateTempoGradient();
+    this._updateTempoGradient(deltaTime);
   }
 
   /**
@@ -1361,16 +1457,18 @@ class PortalManager {
       const leak = this._doorLeak(door);
 
       for (const entity of remoteArea.entities) {
-        if (!entity.instrument || !entity.instrument.playbackState.isPlaying) continue;
-        if (!entity.currentNote) continue;
+        if (!isSounding(entity)) continue;
         if (pool.length === sources.length) {
-          pool.push({ note: null, doorPosition: null, size: 0, extraDistance: 0 });
+          pool.push({ note: null, doorPosition: null, size: 0, extraDistance: 0, entity: null });
         }
         const source = pool[sources.length];
+        source.entity = entity; // round 17: chord gates remember a wrong voice by its creature
         source.note = entity.currentNote;
         source.doorPosition = localGate.position;
         source.size = entity.size || DEFAULT_CREATURE_SIZE;
         source.extraDistance = getDistance(entity.position, remoteGate.position) + leak;
+        source.range = entity.audibleRange; // E17: chord gates judge by the SOURCE's range
+        source.remoteGate = remoteGate; // E23 (round 18): the face it comes through (frozen or not)
         sources.push(source);
       }
     }
@@ -1477,32 +1575,147 @@ class PortalManager {
    * continuous through a crossing. Beat position is preserved (the clock
    * accumulates beats incrementally).
    */
-  _updateTempoGradient() {
+  _updateTempoGradient(deltaTime = 1 / 60) {
     const clock = gameState.musicalClock;
     if (!clock || !this._activeArea) return;
-    const base = (this._activeArea.puzzle && this._activeArea.puzzle.tempo) || 120;
+    const pos = gameState.player.position;
+    // E24 (round 20): the pulse at the player's place: the area's tempo, or its tempoPath's there
+    const base = tempoAt(this._activeArea, pos);
     let target = base;
-    let strongest = 0;
-    for (const door of this._doors) {
-      const side = this._doorSides(
-        door,
-        this._activeArea,
-        door.areaA === this._activeArea ? door.areaB : door.areaA
-      );
-      if (!side) continue;
-      const remoteArea = door.areaA === this._activeArea ? door.areaB : door.areaA;
-      if (remoteArea === this._activeArea) continue;
-      const neighborTempo = (remoteArea.puzzle && remoteArea.puzzle.tempo) || 120;
-      if (neighborTempo === base) continue;
-      const range = side.localGate.audibleRange || 15;
-      const d = getDistance(gameState.player.position, side.localGate.position);
-      const influence = 0.5 * Math.max(0, 1 - d / range);
-      if (influence > strongest) {
-        strongest = influence;
-        target = base + (neighborTempo - base) * influence;
+    if (BLEND_R24) {
+      let strongest = 0;
+      for (const door of this._doors) {
+        const side = this._doorSides(
+          door,
+          this._activeArea,
+          door.areaA === this._activeArea ? door.areaB : door.areaA
+        );
+        if (!side) continue;
+        const remoteArea = door.areaA === this._activeArea ? door.areaB : door.areaA;
+        if (remoteArea === this._activeArea) continue;
+        const neighborTempo =
+          PULSE_ON && side.remoteGate
+            ? tempoAt(remoteArea, side.remoteGate.position)
+            : (remoteArea.puzzle && remoteArea.puzzle.tempo) || 120;
+        if (neighborTempo === base) continue;
+        const range = side.localGate.audibleRange || 15;
+        const d = getDistance(pos, side.localGate.position);
+        const influence = 0.5 * Math.max(0, 1 - d / range);
+        if (influence > strongest) {
+          strongest = influence;
+          target = base + (neighborTempo - base) * influence;
+        }
+      }
+    } else {
+      // E24 (round 25): every door into another area adds its pull, (far face's pulse - near face's
+      // pulse) x its blend; the blend is half way at the door cell's CENTRE plane, falls off
+      // linearly over the door's radius on its own room side and rises past half behind the centre
+      // (where a crossing puts the player), so the trigger point and the arrival point read the
+      // same pulse. The radius is the pair's (both faces alike) and no door reaches another's cell,
+      // so no other door's pull differs across a crossing (doorBlend)
+      for (const door of this._doors) {
+        if (door.areaA === door.areaB) continue; // a same-area pair never changes the pulse
+        let localGate;
+        let remoteGate;
+        let remoteArea;
+        if (door.areaA === this._activeArea) {
+          localGate = door.gateA;
+          remoteGate = door.gateB;
+          remoteArea = door.areaB;
+        } else if (door.areaB === this._activeArea) {
+          localGate = door.gateB;
+          remoteGate = door.gateA;
+          remoteArea = door.areaA;
+        } else continue;
+        const pull =
+          (PULSE_ON
+            ? tempoAt(remoteArea, remoteGate.position)
+            : (remoteArea.puzzle && remoteArea.puzzle.tempo) || 120) -
+          tempoAt(this._activeArea, localGate.position);
+        if (pull === 0) continue;
+        target += pull * doorBlend(localGate, pos, this._doorRadius(door));
+      }
+    }
+    // E24 (round 25): a world's first frame starts at its pulse (a deep link does not glide in)
+    if (PULSE_ON && !BLEND_R24 && !this._pulseRef && Number.isFinite(target) && target > 0) {
+      if (clock.tempo !== target) clock.setTempo(target);
+      this._wakeOnPulseMove(clock);
+      return;
+    }
+    if (PULSE_ON && Number.isFinite(clock.tempo) && clock.tempo > 0) {
+      // E24: slewed, at most TEMPO_SLEW of itself per beat (a teleport glides, never jumps)
+      const beats = Math.max(0, deltaTime) * (clock.tempo / 60);
+      const k = (1 + TEMPO_SLEW) ** beats;
+      // a step the walk could make in a frame is taken at once; a jump (a teleport) glides
+      if (Math.abs(target / clock.tempo - 1) > TEMPO_SLEW) {
+        target = Math.min(clock.tempo * k, Math.max(clock.tempo / k, target));
       }
     }
     if (clock.tempo !== target) clock.setTempo(target);
+    this._wakeOnPulseMove(clock);
+  }
+
+  /**
+   * E24 (round 22, the falling-pulse fault 10.5): a song is laid out at the pulse of its first note,
+   * so while the pulse moves a song in flight lands off its written beats (early when it falls, late
+   * when it rises). That is the world's change, not the player's: once the pulse has moved by more
+   * than the slew step since the last wake, every timed gate of every live area wakes into what it
+   * hears (E19's wake, settled when every creature it can hear has started a song at the new pulse).
+   * A correct take still opens a gate; a wrong release still flashes (its E16 re-arm ends the wake).
+   * A world whose pulse never moves never wakes here.
+   */
+  /**
+   * E24 (round 25): a door pair's blend radius, the same for both faces: the smaller face
+   * audibleRange (15), capped so that it ends half a cell short of every OTHER door face (into
+   * another area) of either face's area, 2D. So at a crossing every other door's blend is 0 on
+   * both sides, and the pulse is continuous through it. Geometry only (cached per pair).
+   */
+  _doorRadius(door) {
+    if (door._blendRadius !== undefined) return door._blendRadius;
+    let r = Math.min(door.gateA.audibleRange || 15, door.gateB.audibleRange || 15);
+    for (const [area, gate] of [
+      [door.areaA, door.gateA],
+      [door.areaB, door.gateB],
+    ]) {
+      for (const other of area.entityManager.getByType('gate')) {
+        if (
+          other === gate ||
+          !other.link ||
+          !other.link.puzzleId ||
+          other.link.puzzleId === area.id
+        )
+          continue;
+        const d =
+          Math.hypot(other.position.x - gate.position.x, other.position.z - gate.position.z) -
+          WORLD_SCALE / 2;
+        r = Math.min(r, Math.max(d, WORLD_SCALE / 2));
+      }
+    }
+    // eslint-disable-next-line no-param-reassign
+    door._blendRadius = r;
+    return r;
+  }
+
+  _wakeOnPulseMove(clock) {
+    if (!PULSE_ON || PULSE_WAKE_OFF) return;
+    const t = clock.tempo;
+    if (!Number.isFinite(t) || t <= 0) return;
+    if (!this._pulseRef) {
+      this._pulseRef = t;
+      return;
+    }
+    if (Math.abs(t / this._pulseRef - 1) <= TEMPO_SLEW) return;
+    this._pulseRef = t;
+    this.pulseWakes = (this.pulseWakes || 0) + 1;
+    for (const area of this._areas.values()) {
+      const all = area.entityManager.getByType('gate');
+      const gates = all.filter((g) => g.mode !== 'chord' && !g.alwaysOpen);
+      if (gates.length === 0) continue;
+      // round 25: one reading of _settleBeat(area, gates), as E19 calls it: EVERY gate of the area
+      // names the loaded areas its doors lead to (the timed gates hear through every door's seam)
+      const settle = this._settleBeat(area, all);
+      gates.forEach((g) => g.wakeIntoSong && g.wakeIntoSong(settle));
+    }
   }
 
   // --- Area lifecycle -----------------------------------------------------
@@ -1720,6 +1933,7 @@ class PortalManager {
 
   /** Doors = linked gate pairs whose BOTH areas are currently loaded. */
   _rebuildDoors() {
+    this._wakeChangedEars();
     this._doors = [];
     this._doorOf.clear();
     const seen = new Set();
@@ -1746,6 +1960,64 @@ class PortalManager {
       }
     }
     this._rebuildTileMirrors();
+  }
+
+  /**
+   * E19: no area build or prune flashes a gate. Since the last call, the
+   * areas built or pruned (the loaded set's difference) changed what some
+   * gates can hear without the player doing anything: every gate of a
+   * newly built area, and every gate of a loaded area with a door (a
+   * linked gate) into a built or pruned one, wakes into the sound
+   * (Gate.wakeIntoSong). The world-entry area is not "built" (enterWorld).
+   */
+  _wakeChangedEars() {
+    const before = this._earAreas || new Set();
+    const now = new Set(this._areas.keys());
+    const changed = new Set();
+    for (const id of now) if (!before.has(id)) changed.add(id);
+    for (const id of before) if (!now.has(id)) changed.add(id);
+    this._earAreas = now;
+    if (changed.size === 0) return;
+    // At the world's first beat (before the start gate wakes it) no song in
+    // an older area is partway: only the new areas' own gates wake then
+    const clock = gameState.musicalClock;
+    const running = Boolean(clock) && clock.getCurrentBeat() > 0.01;
+    for (const area of this._areas.values()) {
+      const gates = area.entityManager.getByType('gate');
+      const touched =
+        changed.has(area.id) ||
+        (running && gates.some((g) => g.link && changed.has(g.link.puzzleId)));
+      if (touched) {
+        const settle = this._settleBeat(area, gates);
+        gates.forEach((g) => g.wakeIntoSong && g.wakeIntoSong(settle));
+      }
+    }
+  }
+
+  /**
+   * E19 (round 14): the beat by which every creature an area's gates can
+   * hear has started a song of its own since the change (the latest
+   * nextSingBeat among the creatures of the area and of every loaded area
+   * one of its doors leads into; a drone's is its next reported bar line).
+   * From that beat on, what the gates hear is what they would have heard
+   * had nothing been built or pruned: the steady loop. Until then a pause
+   * they hear may be a voice that has not come round yet.
+   */
+  _settleBeat(area, gates) {
+    const areas = new Set([area]);
+    gates.forEach((g) => {
+      const other = g.link && this._areas.get(g.link.puzzleId);
+      if (other) areas.add(other);
+    });
+    let settle = -Infinity;
+    areas.forEach((a) => {
+      a.entityManager.getByType('creature').forEach((c) => {
+        // E14 (round 25): an ambient voice is heard by no gate, so no wake waits for it
+        if (!c.silenced && !c.ambient && Number.isFinite(c.nextSingBeat))
+          settle = Math.max(settle, c.nextSingBeat);
+      });
+    });
+    return settle;
   }
 
   /**
@@ -1845,10 +2117,14 @@ class PortalManager {
     // group lives in the main scene (Area.scene is empty while active) —
     // render the main scene through the doorway instead.
     const sceneOverride = neighbor === this._activeArea ? this._mainScene : null;
-    // Entry face -> opposite exit face: looking into the north end shows
-    // out the partner's south end (a translation mapping — no mirror flip),
-    // matching where walking straight through lands you.
-    const partnerFacing = OPPOSITE_FACING[sourceFacing] || 'south';
+    // Entry face -> exit face: looking into the north end shows out the
+    // partner's south end (a translation) — unless the pair TURNS (E26,
+    // round 22): authored facings that are not opposite turn every face by
+    // the same quarter turns, matching where walking through lands you
+    const partnerFacing = turnedFacing(
+      OPPOSITE_FACING[sourceFacing] || 'south',
+      doorTurn(gate, partner)
+    );
     return new PortalView(gate, partner, neighbor, {
       sceneOverride,
       sourceFacing,
@@ -1876,13 +2152,25 @@ class PortalManager {
 
     let neighbor = this._areas.get(puzzleId);
     if (!neighbor) {
+      const generation = this._generation;
       try {
         const data = await PuzzleLoader.load(puzzleId);
-        neighbor = PuzzleLoader.buildArea(data);
-        this._areas.set(puzzleId, neighbor);
+        if (generation !== this._generation) return; // the world was left meanwhile
+        if (!this._areas.has(puzzleId)) {
+          this._areas.set(puzzleId, PuzzleLoader.buildArea(data));
+          this._rebuildDoors();
+        }
+        neighbor = this._areas.get(puzzleId);
       } catch {
+        if (generation !== this._generation) return;
         // Unloadable neighbor: leave the gate inert rather than crash the game
         this._linkedGates = this._linkedGates.filter((g) => g !== gate);
+        this._transitioning = false;
+        return;
+      }
+      // Ask afresh: while it loaded the player could take a key of this very door (which shuts it) or
+      // walk off, and must not cross then (blind test 20)
+      if (!gate.isOpen || !this._playerInCell(gate, DOORWAY_COMMIT_DEPTH)) {
         this._transitioning = false;
         return;
       }
@@ -1915,10 +2203,30 @@ class PortalManager {
     // step is smaller than the overlap, so they can never escape.
     const maxOffset = WORLD_SCALE / 2 - PLAYER_COLLISION_RADIUS - 0.05;
     const clamp = (v) => Math.max(-maxOffset, Math.min(maxOffset, v));
-    const offset = {
+    let offset = {
       x: clamp(gameState.player.position.x - gate.position.x),
       z: clamp(gameState.player.position.z - gate.position.z),
     };
+    // E26 (round 22): a pair whose authored facings are not opposite TURNS
+    // the player (offset and heading) by the turn that carries the way in
+    // onto the partner's facing (portalMath.portalMapping); a pair with
+    // opposite facings maps by translation, exactly as before
+    const turn = doorTurn(gate, partner);
+    if (turn) {
+      const m = portalMapping(gate.position, gate.facing, partner.position, partner.facing);
+      const p = m.map({
+        x: gate.position.x + offset.x,
+        y: gate.position.y,
+        z: gate.position.z + offset.z,
+      });
+      offset = { x: clamp(p.x - partner.position.x), z: clamp(p.z - partner.position.z) };
+      if (gameState.camera && Array.isArray(gameState.camera.viewCenter)) {
+        gameState.camera.viewCenter = [
+          gameState.camera.viewCenter[0] + turnAngle(gate.facing, partner.facing),
+          gameState.camera.viewCenter[1],
+        ];
+      }
+    }
 
     this._setActiveArea(neighbor);
 
@@ -2004,8 +2312,13 @@ class PortalManager {
     return door.gateA === gate ? door.gateB : door.gateA;
   }
 
-  /** True if at least one side of the partner gate is open floor to walk out. */
+  /**
+   * True if at least one side of the partner gate is open floor to walk out. A face shut by a take is
+   * left by its facing side only (CollisionDetector.shutGateBlocks), so only that side counts there.
+   */
   _anyExitClear(area, partnerGate) {
+    const facing = FACING_VECTORS[partnerGate.facing];
+    if (partnerGate.shutByTake && facing) return !this._exitBlocked(area, partnerGate, facing);
     return Object.values(FACING_VECTORS).some((v) => !this._exitBlocked(area, partnerGate, v));
   }
 

@@ -780,6 +780,11 @@ class CreatureLook {
     this._suck = 0;
     this._tipWorld = new THREE.Vector3();
 
+    // E25's hushed look: 0 (itself) .. 1 (a still pebble on the floor)
+    this._hush = 0;
+    this._hushTarget = 0;
+    this._hushT = 0;
+
     this.body = new THREE.Mesh(BODY_GEOMETRY, BODY_MATERIAL);
     this.body.scale.set(size, size, size);
     this.body.onBeforeRender = () => bindBody(this);
@@ -832,6 +837,27 @@ class CreatureLook {
   }
 
   /**
+   * E25: show it hushed (a small, still pebble of its last colour on the
+   * floor, breathing slowly, no halo, no light) or not.
+   * @param {boolean} on
+   * @param {boolean} [instant] - snap (a rebuild)
+   */
+  setHushed(on, instant = false) {
+    this._hushTarget = on ? 1 : 0;
+    if (on) this._hushT = 0;
+    if (instant || !on) this._hush = this._hushTarget;
+    if (!on) {
+      this.body.scale.set(this.size, this.size, this.size);
+      this._applyBob();
+    }
+  }
+
+  /** Is it hushed (its target look)? */
+  get hushed() {
+    return this._hushTarget === 1;
+  }
+
+  /**
    * The light this creature throws on the floor and walls around it
    * (EnvironmentLook's pools): where it shines from and its colour, linear,
    * already scaled by how brightly it shines — its glow (onset flares
@@ -843,7 +869,7 @@ class CreatureLook {
    */
   lightInto(position, colour, index) {
     // Drawn into the pole, its light goes with it
-    const strength = this.glow * Math.min(1.4, this._lum) * (1 - this._suck);
+    const strength = this.glow * Math.min(1.4, this._lum) * (1 - this._suck) * (1 - this._hush);
     if (strength <= 0) return 0;
     const { x, y, z } = this.object.position;
     position[index * 4] = x;
@@ -891,15 +917,16 @@ class CreatureLook {
       // The tip in the body's object space (the unit sphere, scaled by size)
       const { x, y, z } = this.object.position;
       const cy = y + this.float.position.y;
+      const sc = this.body.scale;
       u.uTip.value.set(
-        (this._tipWorld.x - x) / this.size,
-        (this._tipWorld.y - cy) / this.size,
-        (this._tipWorld.z - z) / this.size
+        (this._tipWorld.x - x) / sc.x,
+        (this._tipWorld.y - cy) / sc.y,
+        (this._tipWorld.z - z) / sc.z
       );
     }
     // The deformed body reaches out of the sphere three culls it by
     this.body.frustumCulled = s <= 0;
-    const glow = this.glow * (1 - s);
+    const glow = this.glow * (1 - s) * (1 - this._hush);
     u.uIntensity.value = glow;
     this.halo.visible = glow > 0.002;
   }
@@ -925,10 +952,19 @@ class CreatureLook {
    */
   update(deltaTime, sounding, harmony = null, luminosity = null) {
     const dt = Math.max(0, Math.min(deltaTime, 0.1));
+    if (this._hush !== this._hushTarget) {
+      this._hush += (this._hushTarget - this._hush) * (1 - Math.exp(-dt / 0.25));
+      if (this._hush > 0.999) this._hush = 1;
+      if (this._hush < 0.001) this._hush = 0;
+    }
     // The swirl rushes at each onset and calms as the note holds: the
-    // colours move with the sound, at its speed (Messiaen)
-    this._time += dt * (1 + SWIRL_ONSET_RUSH * this._flare);
-    this._bobPhase += (dt * Math.PI * 2) / BOB_PERIOD;
+    // colours move with the sound, at its speed (Messiaen); frozen hushed
+    if (this._hushTarget !== 1) {
+      this._time += dt * (1 + SWIRL_ONSET_RUSH * this._flare);
+      this._bobPhase += (dt * Math.PI * 2) / BOB_PERIOD;
+    } else {
+      this._hushT += dt;
+    }
 
     if (sounding) {
       this._lit = Math.min(1, this._lit + dt / ATTACK_TIME);
@@ -1033,17 +1069,33 @@ class CreatureLook {
   }
 
   _applyBob() {
-    this.float.position.y = Math.sin(this._bobPhase) * BOB_AMPLITUDE;
+    const bob = Math.sin(this._bobPhase) * BOB_AMPLITUDE;
+    const k = this._hush;
+    if (k > 0) {
+      const r = this.size * (1 - 0.35 * k);
+      const ry = r * (1 - 0.2 * k);
+      this.body.scale.set(r, ry, r);
+      const floor = -(this.size + CREATURE_HOVER_HEIGHT) + ry + 0.05;
+      this.float.position.y = bob + (floor - bob) * k;
+    } else {
+      this.float.position.y = bob;
+    }
   }
 
   _writeUniforms() {
     const u = this._uniforms;
     const { glow } = this;
+    const k = this._hush;
     u.uTime.value = this._time;
-    u.uExcite.value = this._lit;
-    u.uFlare.value = this._flare;
-    u.uIntensity.value = glow;
-    u.uLum.value = this._lum;
+    u.uExcite.value = k > 0 ? Math.max(this._lit, 0.9 * k) : this._lit;
+    u.uFlare.value = this._flare * (1 - k);
+    u.uIntensity.value = glow * (1 - k);
+    if (k > 0) {
+      const b = 0.5 - 0.5 * Math.cos((2 * Math.PI * this._hushT) / 3.2);
+      u.uLum.value = this._lum * (1 + (0.6 + 0.35 * b - 1) * k);
+    } else {
+      u.uLum.value = this._lum;
+    }
     u.uFlicker.value =
       this._flicker > 0 ? this._flicker * flickerBurst(this._time, u.uSeed.value) : 0;
     u.uFleckW.value = this._fleckW;
@@ -1067,7 +1119,7 @@ class CreatureLook {
 
     const haloRadius = this.size * (HALO_RADIUS + HALO_FLARE_GROWTH * this._flare);
     this.halo.scale.set(haloRadius, haloRadius, haloRadius);
-    this.halo.visible = glow > 0.002;
+    this.halo.visible = u.uIntensity.value > 0.002;
     if (this._suck > 0) this._writeSuck();
   }
 

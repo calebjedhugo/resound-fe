@@ -27,6 +27,7 @@
  * (A fixed 16th grid on the listener's clock split a chord whose two
  * creatures landed either side of one of its lines.)
  */
+import { worldNow, worldTempo } from 'core/worldTime';
 import ListeningManager, { CHORD_SPREAD_BEATS } from 'core/ListeningManager';
 import SongMatcher from 'core/SongMatcher';
 import gameState from 'core/GameState';
@@ -51,6 +52,7 @@ const TURN_SLACK_BEATS = 1e-6;
 
 /** Do the notes heard at one beat equal one target onset (chord-aware)? */
 function groupMatchesOnset(group, onset) {
+  if (group.notes.some((note) => note.voided)) return false; // sung by a creature since taken (Gate.singerTaken)
   if (onset.notes.length === 1 && group.notes.length === 1) {
     return SongMatcher.notesMatch(group.notes[0], onset.notes[0]);
   }
@@ -67,6 +69,7 @@ function groupMatchesOnset(group, onset) {
  */
 function groupIsPartOfOnset(group, onset) {
   if (group.notes.length >= onset.notes.length) return false;
+  if (group.notes.some((note) => note.voided)) return false;
   const left = [...onset.notes];
   return group.notes.every((note) => {
     const i = left.findIndex((wanted) => SongMatcher.notesMatch(note, wanted));
@@ -104,8 +107,8 @@ function groupNear(groups, used, beat) {
  *   2026-07-16). false = nothing to judge.
  */
 export default function evaluatePhrases(listener) {
-  const tempo = gameState.musicalClock?.tempo || 120;
-  return judge(listener, tempo, Date.now(), null);
+  const tempo = worldTempo();
+  return judge(listener, tempo, worldNow(), null);
 }
 
 // Each listener's last verdict, and what it was judged from (see below)
@@ -126,8 +129,8 @@ const verdicts = new WeakMap();
  * @returns {true|'in-progress'|'mismatch'|false}
  */
 export function evaluatePhrasesCached(listener) {
-  const tempo = gameState.musicalClock?.tempo || 120;
-  const nowMs = Date.now();
+  const tempo = worldTempo();
+  const nowMs = worldNow();
   const nowBeat = beatAt(listener, nowMs, tempo);
   let last = verdicts.get(listener);
   if (
@@ -274,14 +277,17 @@ function judge(listener, tempo, nowMs, horizon) {
       if (!extras) {
         if (windowClosed) {
           let lastNoteMs = -Infinity;
+          const singers = new Set(); // the creatures whose notes it was made of
           used.forEach((g) =>
             g.notes.forEach((n) => {
               if (n.timestamp > lastNoteMs) lastNoteMs = n.timestamp;
+              if (n.sourceEntity) singers.add(n.sourceEntity);
             })
           );
           listener._completedTake = {
             endMs: listener.listeningStartTime + endBeat * msPerBeat,
             lastNoteMs,
+            singers,
           };
           return true;
         }

@@ -39,6 +39,7 @@
  * puzzle (core/WorldMemory), so a pruned area rebuilds without
  * duplicating or losing one.
  */
+import { worldNow, E25_ON } from 'core/worldTime';
 import gameState from 'core/GameState';
 import AudioPrewarm from 'core/AudioPrewarm';
 import CameraController from 'core/CameraController';
@@ -46,7 +47,14 @@ import CollisionDetector from 'core/CollisionDetector';
 import WorldMemory from 'core/WorldMemory';
 import HintMemory from 'core/HintMemory';
 import Tape from 'core/Tape';
-import { REACH_HALF_ANGLE, bodyCentreOf, gateAround, offCentre, poleReaches } from 'core/poleReach';
+import {
+  REACH_HALF_ANGLE,
+  bodyCentreOf,
+  gateAround,
+  offCentre,
+  openDoorAround,
+  poleReaches,
+} from 'core/poleReach';
 import { getDistance } from 'core/utils';
 import { messiaenColourCached, midiOf } from 'core/messiaenColour';
 import {
@@ -58,6 +66,7 @@ import {
   WORLD_SCALE,
 } from 'core/constants';
 import Creature from 'entities/Creature';
+import Gate from 'entities/Gate';
 import { harmonyLightInto } from 'entities/CreatureLook';
 import PoleLook from 'entities/PoleLook';
 import { SPARK_COLOUR } from 'entities/PoleSparks';
@@ -89,6 +98,171 @@ const BOUNCE_STANDOFF = 0.06;
 const RELEASE_EMERGE_MARGIN_S = 0.03;
 export const RELEASE_MIN_EMERGE_S = 0.25;
 const RELEASE_EMERGE_S = POLE_TIMES.extend + POLE_TIMES.flare + POLE_TIMES.draw;
+
+/**
+ * E16 / E18: a creature let out in `area`, first heard by timed gates at
+ * `heardFrom` (a beat). Every TIMED gate of the area (not chord, not
+ * alwaysOpen) that hears it (its OWN range reaches this face or its
+ * same-area partner: Gate._reaches) is told:
+ *  - E18: open or hearing a correct take now, it may close QUIETLY if it
+ *    judges a mismatch within its span (+0.5) of heardFrom;
+ *  - E16: if the release COMPLETES it, it re-arms one span (+0.5) after
+ *    heardFrom. Completes = every pitch of the new voice's song is named by
+ *    the gate's song, and the union of the whole-song pitch sets (MIDI) of
+ *    the new voice and of every other creature of the area that is not in
+ *    the pole (not silenced) and whose own range reaches the gate, equals
+ *    the set of pitches the gate's song names. Whole songs, not the notes
+ *    sounding this instant (a moving line, a singer between its songs,
+ *    counts with every pitch it sings); a duplicate pitch is one pitch (a
+ *    doubled voice is still "complete", and the re-arm lets it flash: R16).
+ *    Creatures of other areas (heard through doors) are not counted: no
+ *    beat puzzle in this world hears a voice through a door.
+ */
+/**
+ * Round 16: a timed gate's door partner in ANOTHER area (shared ears, E17's
+ * _earPartner; a same-area partner is reached by Gate._reaches already), or
+ * null. A take or a release in one face's ear is in the other's too.
+ */
+function timedEarPartner(gate) {
+  const far = gate._earPartner ? gate._earPartner() : null;
+  if (!far || far.area === gate.area || far.mode === 'chord' || far.alwaysOpen) return null;
+  return far;
+}
+
+/**
+ * E17/E18 (round 17): does `gate` hear a creature at `position` with range
+ * `range`? Its own range to this face or a same-area partner (Gate._reaches).
+ */
+const E21_OFF = typeof process !== 'undefined' && process.env && process.env.E21 === '0';
+
+function hears(gate, position, range, entity = null) {
+  // E23 (round 19): with the creature, so a gate counts it by the side it is on
+  return gate._reaches({
+    sourcePosition: position,
+    sourceRange: range,
+    sourceEntity: entity,
+    sourceArea: entity && entity.area,
+  });
+}
+
+/**
+ * E16 "completes": a timed gate, or (round 17) a chord gate: every pitch of
+ * the new voice is named by the gate's song, and with it the gate hears
+ * exactly the pitches its song names.
+ */
+function completes(gate, creature, mine, area) {
+  const names = gate._songMidis || (gate._songMidis = Gate.songMidis(gate.requiredSong));
+  if (![...mine].every((m) => names.has(m))) return false;
+  const heard = new Set(mine);
+  if (gate.mode === 'chord') {
+    // what it hears now (both faces, through doors), plus the new voice
+    gate._collectHeard(new Set()).forEach((m) => heard.add(m));
+  } else {
+    for (const other of area.entityManager.getByType('creature')) {
+      // round 23: a hushed creature sings nothing, so E16 never counts it
+      if (other === creature || other.silenced || other.hushed || other.ambient) continue; // eslint-disable-line no-continue
+      if (!hears(gate, other.position, other.audibleRange, other)) continue; // eslint-disable-line no-continue
+      Gate.songMidis(other.song).forEach((m) => heard.add(m));
+    }
+  }
+  return heard.size === names.size && [...names].every((m) => heard.has(m));
+}
+
+/**
+ * Round 17 (E18 revised, E21): a creature let out in `area`, first heard by
+ * timed gates at `heardFrom`. For every gate of the area (timed or chord,
+ * not alwaysOpen) that hears it:
+ *  - E16: a timed gate it COMPLETES re-arms one span (+0.5) after heardFrom;
+ *  - E21: an OPEN gate it breaks (a timed gate: any voice added to a
+ *    complete song breaks it, R16; a chord gate: a pitch outside its
+ *    chord) closes AT ONCE, before the player can step into it (the pole
+ *    is refused while their body is in a gate, _refusedInGate);
+ *  - E18: that close is QUIET when the release completes some OTHER gate
+ *    (the music moving on after a correct entry elsewhere), else it flashes
+ *    once (E20's lockout for a timed gate) — each face of a door;
+ *  - a CLOSED timed gate the voice is wrong for (a pitch its song does not
+ *    name), when the release completes no gate: its quiet ends at heardFrom
+ *    (as an E16 re-arm), so its mismatch flashes once. (A closed chord gate
+ *    flashes a wrong pitch when it first sounds: E17, unchanged.)
+ * The door's other face in another area (round 16, row 27) is treated as the
+ * same door. Returns what it did, for tests: {completed, quiet, flashed}.
+ */
+export function noteRelease(creature, area, heardFrom) {
+  const mine = Gate.songMidis(creature.song);
+  const beat = gameState.musicalClock ? gameState.musicalClock.getCurrentBeat() : 0;
+  const gates = area.entityManager
+    .getByType('gate')
+    .filter((g) => !g.alwaysOpen && hears(g, creature.position, creature.audibleRange, creature));
+  const complete = new Set(gates.filter((g) => completes(g, creature, mine, area)));
+  // what the release newly completes: a gate already open (or a chord already settling) is not
+  // completed by it (a duplicate pitch leaves an open chord gate complete: no music moved on)
+  const done = new Set(
+    [...complete].filter((g) => !g.isOpen && !(g.mode === 'chord' && g._inProgress))
+  );
+  const out = { completed: [...done].map((g) => g.gateId), quiet: [], flashed: [] };
+  const otherDone = (g) => {
+    const far = g._earPartner ? g._earPartner() : null;
+    return [...done].some((d) => d !== g && d !== far);
+  };
+  for (const gate of gates) {
+    // E25 (round 21): an open gate ignores a release entirely (it judges nothing, flashes nothing)
+    if (E25_ON && gate.isOpen) continue; // eslint-disable-line no-continue
+    if (gate.mode !== 'chord' && complete.has(gate))
+      gate._rearmAtBeat = heardFrom + gate._songBeats + 0.5;
+    const far = gate._earPartner ? gate._earPartner() : null;
+    const faces = far && far.area !== gate.area && !far.alwaysOpen ? [gate, far] : [gate];
+    // E19 (round 18): the player's release settles any pending wake check of the faces it reaches
+    for (const face of faces) if (face.cancelWakeCheck) face.cancelWakeCheck();
+    const wrongPitch =
+      gate.mode === 'chord'
+        ? [...mine].some((m) => !gate._chordSet.has(m))
+        : [...mine].some((m) => !(gate._songMidis || Gate.songMidis(gate.requiredSong)).has(m));
+    const breaks = !E25_ON && !E21_OFF && gate.isOpen && (gate.mode !== 'chord' || wrongPitch);
+    if (breaks) {
+      const quiet = otherDone(gate);
+      (quiet ? out.quiet : out.flashed).push(gate.gateId);
+      // E18 (round 18): a quiet close stays answerable for the voice (Gate._checkQuietBlame)
+      const completedElsewhere = quiet ? [...done].filter((d) => d !== gate && d !== far) : null;
+      for (const face of faces) {
+        if (quiet) face._quietBlame = { creature, completed: completedElsewhere };
+        if (face.mode === 'chord') {
+          // remembered as already in its ear: no second flash when it sounds (row 28)
+          if (face._srcLastInEar) face._srcLastInEar.set(creature, Math.max(beat, heardFrom));
+          if (!quiet) {
+            face._closeKeepsLockout = true;
+            face._flashMismatch();
+          }
+          face.close();
+        } else if (quiet) {
+          face.quietUntil(heardFrom + face._songBeats + 0.5, true);
+          face._wakingIntoSong = true;
+          face._quietUntilPause = true;
+          face.close();
+        } else {
+          face.capturedNotes = [];
+          face._lockoutUntilMs = worldNow() + Gate.MISMATCH_LOCKOUT_MS;
+          face._wakingIntoSong = true;
+          face._closeKeepsLockout = true;
+          face._flashMismatch();
+          face.close();
+        }
+      }
+      continue; // eslint-disable-line no-continue
+    }
+    if (gate.isOpen || gate._inProgress) {
+      // still complete (a chord gate's duplicate) or a take under way: as
+      // round 16's E18 when the release completes another gate
+      if (otherDone(gate))
+        for (const face of faces)
+          if (face.mode !== 'chord') face.quietUntil(heardFrom + face._songBeats + 0.5, true);
+      continue; // eslint-disable-line no-continue
+    }
+    if (gate.mode !== 'chord' && wrongPitch && done.size === 0) {
+      for (const face of faces) if (face.mode !== 'chord') face._rearmAtBeat = heardFrom;
+    }
+  }
+  return out;
+}
 
 /**
  * The beat a Space pressed at `beat` releases on: the beat just past, within
@@ -136,7 +310,7 @@ class AbsorbManager {
     this._centre = { x: 0, y: 0, z: 0 };
     this._ahead = { x: 0, y: 0, z: 0 };
     // Refusals thrown so far, by why (tests, debugging)
-    this.refusals = { gate: 0, 'in-gate': 0 };
+    this.refusals = { gate: 0, 'in-gate': 0, anchored: 0 };
   }
 
   /**
@@ -188,18 +362,44 @@ class AbsorbManager {
   /** R: absorb the nearest absorbable creature (see the header). */
   absorb() {
     if (this.busy) return false;
-    if (!Tape.hasRoom()) {
+    // A full strip takes nothing, except from an open door's cell: a body there can stand in the
+    // player's only way out, so the strip grows past its cap (blind test 20: never a soft-lock)
+    const inDoor = Boolean(openDoorAround(gameState.activeArea, gameState.player.position));
+    if (!Tape.hasRoom() && !inDoor) {
       flashSlot('silent');
       return false;
     }
-    if (this._refusedInGate(null)) return false;
+    if (this._refusedInGate(null, true)) return false;
     const creature = this.target();
-    if (!creature) {
-      if (this._gateInTheWay(this._hit)) this._bounce(this._hit, null);
-      else flashSlot('silent');
+    // E27 (round 24): in an open door's cell, nothing to take across its facing side: refused as
+    // before (sparks from the hand), never a bounce off the door the player stands in
+    if (!creature && inDoor) {
+      this._refusedInGate(null);
       return false;
     }
-    this._action = { kind: 'absorb', phase: 'extend', t: 0, creature, connected: false };
+    if (!creature) {
+      if (this._gateInTheWay(this._hit)) this._bounce(this._hit, null);
+      else if (this._anchoredInReach(this._hit)) {
+        // E3: the pole jabs at an anchored voice and bounces off it
+        this.refusals.anchored += 1;
+        this._bounce(this._hit, { poleRefused: 'anchored' });
+        this.refusals.gate -= 1;
+      } else flashSlot('silent');
+      return false;
+    }
+    // E25 (round 28): as good as gone from the PRESS on: it opens no gate any more, and every gate it
+    // opened closes now, so nobody can step into one while the pole is still reaching
+    creature.reachedFor = true;
+    Gate.singerTaken(creature);
+    Gate.keyTaken(creature);
+    this._action = {
+      kind: 'absorb',
+      phase: 'extend',
+      t: 0,
+      creature,
+      connected: false,
+      pastCap: inDoor,
+    };
     this._contactOn(creature, this._tip);
     this._showPole(0, 0);
     return true;
@@ -231,7 +431,7 @@ class AbsorbManager {
     // the next, and its schedule starts again from that beat
     const clock = gameState.musicalClock;
     const now = clock ? clock.getCurrentBeat() : 0;
-    const firstSingBeat = releaseBeatFor(now);
+    const firstSingBeat = held.spec.drone ? now : releaseBeatFor(now);
     // Out of the slot and into the world, dormant (all of it still in the
     // tip, out of reach and still) until the pole is back — singing from
     // that beat whatever the pole is doing
@@ -244,12 +444,20 @@ class AbsorbManager {
     // nothing (a fresh instrument has no voice yet; core/AudioPrewarm)
     AudioPrewarm.prepareNow(creature.instrument, creature.song, gameState.musicalClock?.tempo);
     WorldMemory.release(creature, area.id);
+    // E16 / E18: the TIMED gates of this area that hear the new voice
+    this.lastRelease = noteRelease(
+      creature,
+      area,
+      creature.drone ? creature.nextSingBeat : firstSingBeat
+    );
     inventory[activeSlot] = null;
     for (let i = 0; i < 3; i += 1) this._colour[i] = held.colour[i];
     this._contactOn(creature, this._tip);
     creature.look.setSuck(1, this._tip);
     // ...and the pole out, the flare and the pour fit before that beat
-    const untilBeat = clock ? clock.beatsToMs(Math.max(0, firstSingBeat - now)) / 1000 : 0;
+    // (a drone has no beat to fit: it sounds from the press)
+    const untilBeat =
+      clock && !creature.drone ? clock.beatsToMs(Math.max(0, firstSingBeat - now)) / 1000 : 0;
     const fit = Math.max(RELEASE_MIN_EMERGE_S, untilBeat - RELEASE_EMERGE_MARGIN_S);
     const scale = Math.min(1, fit / RELEASE_EMERGE_S);
     this._action = { kind: 'release', phase: 'extend', t: 0, creature, scale };
@@ -276,9 +484,21 @@ class AbsorbManager {
    * Is the player standing in a gate? Then the pole is refused there: no
    * rod, sparks from the hand, the grey flash (with `detail`).
    */
-  _refusedInGate(detail) {
+  _refusedInGate(detail, forTake = false) {
     const area = gameState.activeArea;
     const { position, elevation } = gameState.player;
+    // E27 (round 24): R works from an OPEN door's cell (across its facing side: poleReaches), so
+    // an arrival whose way out is filled by creatures can always be cleared; Space is still refused
+    const door = forTake ? openDoorAround(area, position) : null;
+    if (door) {
+      const other = area.entityManager
+        .getByType('gate')
+        .some((g) => g !== door && g._playerInside());
+      if (!other) return false;
+    }
+    // the CENTRE in the cell, not the body (blind test 20): a player at a gate's edge must be able to
+    // take what stands behind them; that a take there never leads through the gate it shuts is the
+    // shut gate's own rule (CollisionDetector.shutGateBlocks)
     if (!gateAround(area, position, Math.round(elevation || 0))) return false;
     this.refusals['in-gate'] += 1;
     flashSlot('silent', { ...detail, poleRefused: 'in-gate' });
@@ -302,7 +522,7 @@ class AbsorbManager {
     const probe = this._probe;
     let best = Infinity;
     for (const creature of area.entityManager.getByType('creature')) {
-      if (creature.held || creature.silenced) continue; // eslint-disable-line no-continue
+      if (creature.held || creature.silenced || creature.ambient) continue; // eslint-disable-line no-continue
       const distance = getDistance(creature.position, eye);
       if (distance > creature.absorbRange) continue; // eslint-disable-line no-continue
       const off = offCentre(creature, yaw);
@@ -321,6 +541,24 @@ class AbsorbManager {
     ahead.z = eye.z - Math.cos(yaw) * BOUNCE_REACH;
     poleReaches(area, eye, ahead, out);
     return Boolean(out.gate);
+  }
+
+  /** E3: an anchored creature the pole would have taken (in front, in reach, in sight)? */
+  _anchoredInReach(out) {
+    const area = gameState.activeArea;
+    if (!area || !area.entityManager) return false;
+    let best = null;
+    for (const c of area.entityManager.getByType('creature')) {
+      if (
+        c.anchored &&
+        c.anchoredScore < Infinity &&
+        (!best || c.anchoredScore < best.anchoredScore)
+      )
+        best = c;
+    }
+    if (!best) return false;
+    bodyCentreOf(best, out);
+    return true;
   }
 
   /**
@@ -469,10 +707,24 @@ class AbsorbManager {
     const { creature } = action;
     const inWorld = creature.area && creature.area.entityManager.get(creature.id) === creature;
     if (!inWorld || creature.held) return false;
-    const slot = Tape.slotForAbsorb();
+    const slot = Tape.slotForAbsorb(action.pastCap);
     if (slot < 0) return false;
     this._colourOf(creature, this._colour);
     const spec = creature.toSpec();
+    // E18 for takes: no timed gate that heard it flashes for its going
+    if (creature.area) {
+      for (const gate of creature.area.entityManager.getByType('gate')) {
+        if (gate.mode === 'chord' || gate.alwaysOpen) continue; // eslint-disable-line no-continue
+        if (
+          gate._reaches({ sourcePosition: creature.position, sourceRange: creature.audibleRange })
+        ) {
+          gate.quietAfterTake();
+          // round 16: and the door's other face, if it is in another area
+          const far = timedEarPartner(gate);
+          if (far) far.quietAfterTake();
+        }
+      }
+    }
     creature.hold();
     gameState.player.inventory[slot] = {
       id: `creature_${nextSlotId}`,
@@ -490,6 +742,7 @@ class AbsorbManager {
   _finish() {
     const action = this._action;
     this._action = null;
+    if (action && action.kind === 'absorb') action.creature.reachedFor = false;
     if (this.pole) this.pole.hide();
     if (action && action.kind === 'release') {
       action.creature.look.setSuck(0);

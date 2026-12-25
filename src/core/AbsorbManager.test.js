@@ -553,6 +553,58 @@ describe('The pole never goes through a gate, nor is used from inside one', () =
       expect(frames.every((f) => !f.rod)).toBe(true);
       expect(frames[0].sparks).toBe('hand');
     });
+
+    // E27 (round 24): the door the player arrives in. Its facing (south) is its own room's side:
+    // from its cell the pole takes across that side, so an arrival whose way out is filled by
+    // creatures can always be cleared; Space is still refused there
+    const arriveInB = async () => {
+      ctx.getGates()[0].open();
+      ctx.setPlayerPosition({ x: 15, z: 7 });
+      PortalManager.update();
+      await jest.runAllTimersAsync();
+      expect(gameState.currentPuzzle.id).toBe('portal-b');
+      face(Math.PI); // toward the door's own room (+z)
+    };
+
+    it("arrived in its partner, R takes a creature across the door's facing side", async () => {
+      await arriveInB();
+      ctx.addCreature({ position: { x: 15, y: 0, z: 25.5 } }); // 4.5 ahead, in portal-b's room
+      await ctx.tick(100);
+      expect(ctx.getCreaturesInRange()).toHaveLength(1);
+
+      ctx.pressKey('r');
+      await ctx.finishPole();
+
+      expect(details).toEqual([]);
+      expect(ctx.getInventorySlot(0)).not.toBeNull();
+    });
+
+    it('arrived in its partner, a FULL strip still takes the body in the way (never a soft-lock)', async () => {
+      await arriveInB();
+      for (let i = 0; i < TAPE_SLOT_CAP; i += 1) ctx.setInventorySlot(i, SPEC);
+      ctx.addCreature({ position: { x: 15, y: 0, z: 25.5 } });
+      await ctx.tick(100);
+
+      ctx.pressKey('r');
+      await ctx.finishPole();
+
+      expect(details).toEqual([]);
+      expect(gameState.player.inventory).toHaveLength(TAPE_SLOT_CAP + 1);
+      expect(ctx.getInventorySlot(TAPE_SLOT_CAP)).not.toBeNull();
+    });
+
+    it('arrived in its partner, Space is still refused (sparks from the hand)', async () => {
+      await arriveInB();
+      ctx.setInventorySlot(0, SPEC);
+      await ctx.tick(16);
+
+      ctx.pressKey('space');
+      const frames = await watchPole();
+
+      expect(ctx.getInventorySlot(0)).toEqual(expect.objectContaining({ song: [C4] }));
+      expect(details).toEqual([{ releaseRefused: true, poleRefused: 'in-gate' }]);
+      expect(frames[0].sparks).toBe('hand');
+    });
   });
 });
 

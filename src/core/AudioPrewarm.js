@@ -187,7 +187,12 @@ const AudioPrewarm = {
   warmArea(area) {
     for (const entity of area.entities) {
       const { instrument } = entity;
-      if (entity.type === 'creature' && notePitches(entity.song).length > 0) {
+      // E14 (round 25): an ambient voice still waiting for its gate is warmed when it first sings
+      if (
+        entity.type === 'creature' &&
+        !entity.ambientWaiting &&
+        notePitches(entity.song).length > 0
+      ) {
         // Instruments that can build their voices ahead (the Theremin)
         if (typeof instrument.warm === 'function') voiceJobs.push(instrument);
       }

@@ -123,3 +123,6 @@ export const ENTITY_TYPE_ALIASES = Object.freeze({ cleanser: 'waystone' });
 
 /** A puzzle entity's type under its current name (ENTITY_TYPE_ALIASES). */
 export const entityTypeOf = (type) => ENTITY_TYPE_ALIASES[type] || type;
+
+// The step out of a gate's cell across its facing side (north = -z)
+export const FACING_STEP = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
