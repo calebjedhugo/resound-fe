@@ -23,6 +23,14 @@ function capitalize(str) {
   return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
+/** A song's steps, voice after voice, each a list of notes (a chord's all). */
+function songSteps(song) {
+  const lines = Array.isArray(song) ? [song] : ((song && song.voices) || []).map((v) => v.notes);
+  return lines.flatMap((line) =>
+    (line || []).map((step) => (Array.isArray(step) ? step : [step]).filter(Boolean))
+  );
+}
+
 /**
  * The distinct SOUNDING pitches a song contains (flattening voices and
  * chords), each key (core/pitch soundingKey) -> the first spelling met. Used
@@ -33,15 +41,23 @@ function capitalize(str) {
  */
 function songPitches(song) {
   const pitches = new Map();
-  for (const entry of SongMatcher.flattenSong(song)) {
-    const notes = Array.isArray(entry) ? entry : [entry];
+  for (const notes of songSteps(song)) {
     for (const note of notes) {
-      if (note && note.pitch && !pitches.has(soundingKey(note.pitch))) {
+      if (note.pitch && !pitches.has(soundingKey(note.pitch))) {
         pitches.set(soundingKey(note.pitch), note.pitch);
       }
     }
   }
   return pitches;
+}
+
+/** World units between two entities where they start. */
+function distanceBetween(a, b) {
+  return Math.hypot(
+    (a.x - b.x) * WORLD_SCALE,
+    (a.y - b.y) * ELEVATION_HEIGHT,
+    (a.z - b.z) * WORLD_SCALE
+  );
 }
 
 /**
@@ -82,7 +98,8 @@ export function validatePuzzle(model) {
   const warnings = [];
   const entities = model.getEntities();
   // A tile, or the top of a wall a storey below (walkable floor)
-  const hasFloorAt = (x, z, y) => model.hasFloor(x, y, z);
+  // under the cell a position falls in (a creature may stand off its centre)
+  const hasFloorAt = (x, z, y) => model.hasFloor(Math.round(x), y, Math.round(z));
 
   // --- Errors ---
 
@@ -106,25 +123,24 @@ export function validatePuzzle(model) {
     // 4-6. Creature / gate / fountain missing song
     if (SONG_ENTITY_TYPES.includes(entity.type)) {
       const { song } = entity.data || {};
-      if (!song || !Array.isArray(song) || song.length === 0) {
-        errors.push(`${capitalize(entity.type)} (id=${entity.id}) is missing a song`);
+      const steps = songSteps(song);
+      const who = `${capitalize(entity.type)} (id=${entity.id})`;
+      if (steps.length === 0) {
+        errors.push(`${who} is missing a song`);
       } else {
-        // 7. Invalid pitch
-        for (const note of song) {
-          if (!isValidPitch(note.pitch)) {
-            errors.push(
-              `${capitalize(entity.type)} (id=${entity.id}) song contains invalid pitch "${
-                note.pitch
-              }"`
-            );
+        const notes = steps.flat();
+        // A song of rests: a doorway's (a face that is always open), else no use
+        if (!notes.some((note) => 'pitch' in note) && !entity.data.alwaysOpen) {
+          errors.push(`${who} song has no notes, only rests`);
+        }
+        for (const note of notes) {
+          // 7. Invalid pitch (a note without one is a rest)
+          if ('pitch' in note && !isValidPitch(note.pitch)) {
+            errors.push(`${who} song contains invalid pitch "${note.pitch}"`);
           }
           // 8. Invalid length
           if (!VALID_LENGTH.test(note.length)) {
-            errors.push(
-              `${capitalize(entity.type)} (id=${entity.id}) song contains invalid length "${
-                note.length
-              }"`
-            );
+            errors.push(`${who} song contains invalid length "${note.length}"`);
           }
         }
       }
@@ -218,7 +234,8 @@ export function validatePuzzle(model) {
 
   const fountains = entities.filter((e) => e.type === 'fountain');
   const gates = entities.filter((e) => e.type === 'gate');
-  const creatures = entities.filter((e) => e.type === 'creature');
+  // An ambient voice is only heard by the player: no gate hears it
+  const creatures = entities.filter((e) => e.type === 'creature' && !e.data?.ambient);
   const walls = entities.filter((e) => e.type === 'wall');
   const ramps = entities.filter((e) => e.type === 'ramp');
   const gatesAndFountains = [...gates, ...fountains];
@@ -230,7 +247,10 @@ export function validatePuzzle(model) {
     warnings.push('Nothing to solve: no gate in this puzzle');
   }
 
-  // 2. Gate with no adjacent walls
+  // 2. Gate with no adjacent walls that can be walked round: floor beside it
+  // on both its axes (on a terrace or a bridge the open air closes one off)
+  const isOpenAxis = (gate, dx, dz) =>
+    [1, -1].some((side) => hasFloorAt(gate.x + side * dx, gate.z + side * dz, gate.y));
   for (const gate of gates) {
     const hasAdjacentWall = walls.some(
       (w) =>
@@ -238,10 +258,21 @@ export function validatePuzzle(model) {
         ((Math.abs(w.x - gate.x) === 1 && w.z === gate.z) ||
           (Math.abs(w.z - gate.z) === 1 && w.x === gate.x))
     );
-    if (!hasAdjacentWall) {
+    if (!hasAdjacentWall && isOpenAxis(gate, 1, 0) && isOpenAxis(gate, 0, 1)) {
       warnings.push(`Gate (id=${gate.id}) has no adjacent wall at elevation ${gate.y}`);
     }
   }
+
+  // Does a target hear, where they start, a voice that sings a pitch it does
+  // not want (so nothing completes it until the player moves that voice)?
+  const hearsForeignVoice = (target) => {
+    const wanted = songPitches(target.data?.song);
+    return creatures.some(
+      (creature) =>
+        distanceBetween(creature, target) <= (creature.data?.audibleRange ?? 0) &&
+        [...songPitches(creature.data?.song).keys()].some((key) => !wanted.has(key))
+    );
+  };
 
   // 3b. Creature that, WHERE IT STARTS, sings a target's exact song within
   // hearing: that gate opens on its own before the player does anything.
@@ -256,14 +287,14 @@ export function validatePuzzle(model) {
       const targetEmpty =
         !targetSong || (Array.isArray(targetSong) ? targetSong.length === 0 : !targetSong.voices);
       if (!targetEmpty) {
-        const dx = (creature.x - target.x) * WORLD_SCALE;
-        const dy = (creature.y - target.y) * ELEVATION_HEIGHT;
-        const dz = (creature.z - target.z) * WORLD_SCALE;
-        const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const distance = distanceBetween(creature, target);
         const range = creature.data?.audibleRange ?? 0;
         let selfSolves = false;
         try {
-          selfSolves = distance <= range && SongMatcher.songsMatch(creatureSong, targetSong);
+          selfSolves =
+            distance <= range &&
+            SongMatcher.songsMatch(creatureSong, targetSong) &&
+            !hearsForeignVoice(target);
         } catch {
           // A malformed song can't self-solve; other checks will flag it.
         }
@@ -286,12 +317,16 @@ export function validatePuzzle(model) {
   // 6. Gate/fountain target requires a pitch no creature sings. Creatures are
   // the only sound sources (the player carries and releases them, never
   // sings), so an uncovered pitch can never be produced — a strong
-  // (harmony-safe) signal the target is unsolvable.
+  // (harmony-safe) signal the target is unsolvable. A door into another
+  // puzzle hears its voices too, which this single-file check can't see; and
+  // through such a door a voice may be carried in, so there it says less.
   const creaturePitches = new Set();
   for (const creature of creatures) {
     songPitches(creature.data?.song).forEach((_, key) => creaturePitches.add(key));
   }
-  for (const target of gatesAndFountains) {
+  const leadsAway = (gate) => Boolean(gate.data?.link) && gate.data.link.puzzleId !== puzzleId;
+  const hasWayIn = gates.some(leadsAway);
+  for (const target of gatesAndFountains.filter((t) => !leadsAway(t))) {
     const needed = songPitches(target.data?.song);
     const missing = [...needed]
       .filter(([key]) => !creaturePitches.has(key))
@@ -300,8 +335,11 @@ export function validatePuzzle(model) {
       warnings.push(
         `${capitalize(target.type)} (id=${
           target.id
-        }) needs pitch(es) no creature sings (${missing.join(', ')}) — ` +
-          'creatures are the only singers, so it may be unsolvable'
+        }) needs pitch(es) no creature sings (${missing.join(', ')}) — ${
+          hasWayIn
+            ? 'one that does must be carried in through a door'
+            : 'creatures are the only singers, so it may be unsolvable'
+        }`
       );
     }
   }

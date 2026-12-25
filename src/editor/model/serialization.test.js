@@ -6,6 +6,7 @@
  */
 import EditorPuzzleModel from 'editor/model/EditorPuzzleModel';
 import { serializePuzzle, deserializePuzzle } from 'editor/model/serialization';
+import UndoManager from 'editor/model/UndoManager';
 
 // Test fixture: elevation-demo.json content
 const ELEVATION_DEMO_JSON = {
@@ -720,6 +721,98 @@ describe('Puzzle Serialization', () => {
       const meta = model.getMetadata();
 
       expect(meta.timeSignature).toEqual([4, 4]);
+    });
+  });
+
+  describe('a level comes back from the editor with nothing lost', () => {
+    const note = (pitch, length = '1/1') => ({ pitch, length });
+    const LEVEL = {
+      id: 'every-field',
+      name: 'Every Field',
+      difficulty: 2,
+      tempo: 90,
+      keySignature: 'E',
+      timeSignature: [3, 4],
+      teaches: ['move'],
+      tempoPath: [
+        { at: [0, 0], tempo: 90 },
+        { at: [4, 0], tempo: 70 },
+      ],
+      playerStart: { x: 0, y: 0, z: 0, facing: 'east' },
+      tiles: [{ elevation: 0, x1: -2, z1: 0, x2: 6, z2: 3 }],
+      entities: [
+        {
+          type: 'gate',
+          id: 'timed',
+          position: { x: 4, y: 0, z: 0 },
+          facing: 'east',
+          song: { voices: [{ id: 'hi', clef: 'treble', notes: [note('E5'), note('F5')] }] },
+          mode: 'chord',
+          earRange: 7.5,
+          turns: true,
+          link: { puzzleId: 'next', gateId: 'back' },
+        },
+        {
+          type: 'gate',
+          id: 'way',
+          position: { x: 6, y: 0, z: 0 },
+          facing: 'east',
+          song: [{ rest: true, length: '1/1' }],
+          alwaysOpen: true,
+          ending: true,
+        },
+        {
+          type: 'creature',
+          position: { x: -0.5, y: 0, z: 0.25 },
+          data: {
+            song: [[note('C3'), note('G3')], { rest: true, length: '1/4' }],
+            interval: 4,
+            phase: 0,
+            audibleRange: 13.5,
+            drone: false,
+            size: 1.4,
+            maxSpeed: 0,
+            voice: { warmth: 0.5 },
+          },
+        },
+        {
+          type: 'creature',
+          position: { x: 2, y: 3, z: 0 },
+          data: {
+            song: [note('D4')],
+            interval: 9,
+            audibleRange: 9,
+            ambient: true,
+            ambientAfter: { puzzleId: 'next', gateId: 'back' },
+            ambientLock: 4,
+          },
+        },
+        { type: 'wall', position: { x: 5, y: 0, z: 1 } },
+        { type: 'waystone', position: { x: 1, y: 0, z: 1 } },
+        { type: 'ramp', position: { x: 5, y: 0, z: 2 }, direction: 'north' },
+      ],
+    };
+
+    it('every field the game reads, zeros and falses included, and one nobody knows yet', () => {
+      const level = JSON.parse(JSON.stringify(LEVEL));
+      level.someDay = { deep: [1] };
+      level.entities[0].someDay = 0;
+      level.entities[2].data.someDay = false;
+      expect(JSON.parse(JSON.stringify(serializePuzzle(deserializePuzzle(level))))).toEqual(level);
+    });
+
+    it('also after an edit and its undo, and an edit of one field keeps the others', () => {
+      const undo = new UndoManager(deserializePuzzle(LEVEL));
+      const [gate] = undo.getEntities();
+      undo.updateEntity(gate.id, { data: { ...gate.data, earRange: 9 } });
+      undo.setMetadata({ tempo: 100 });
+      const edited = JSON.parse(JSON.stringify(LEVEL));
+      edited.entities[0].earRange = 9;
+      edited.tempo = 100;
+      expect(serializePuzzle(undo)).toEqual(edited);
+      undo.undo();
+      undo.undo();
+      expect(serializePuzzle(undo)).toEqual(LEVEL);
     });
   });
 

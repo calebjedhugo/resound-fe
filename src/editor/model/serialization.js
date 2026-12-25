@@ -6,12 +6,16 @@
  * Key differences between model and JSON format:
  *  - Model stores all entity-specific data in a flat `data` object
  *  - JSON format places fields differently per entity type:
- *    - Creature: song/interval/audibleRange inside `data`
- *  - `clapDisplacement` (puzzle or creature) is IGNORED on import and never
- *    written: clapping is gone (2026-11-23); old files still load
- *    - Gate/Fountain: song at entity root
+ *    - Creature: everything (song, interval, audibleRange, phase, drone, ...)
+ *      inside `data`
+ *    - Gate/Fountain: song (and mode, earRange, turns, ...) at entity root
  *    - Ramp: direction at entity root
  *    - Wall: position only
+ *  - NOTHING A LEVEL SAYS IS LOST: a field the editor doesn't know (of the
+ *    level, a creature, a gate or a fountain) is kept as read and written
+ *    back, 0 and false included. Only the retired ones (RETIRED) are dropped:
+ *    `clapDisplacement` (clapping is gone, 2026-11-23) and an older file's
+ *    grid (it opens as tiles)
  *  - The floor is `tiles` (core/floorTiles): written packed into rectangles,
  *    no `gridSize`, no `floors`. An older file (no `tiles`) opens as tiles
  *    over its whole grid, its raised floors and its perimeter ring, plus its
@@ -23,6 +27,33 @@ import { packTiles, cellsOfRects, legacyCells, legacyPerimeterCells } from 'core
 import { isValidKeySignature } from 'resound-notation/lib/keySignatures';
 import { GATE_FACINGS, isValidGateId, nextGateId, usedGateIds } from 'editor/util/gateIds';
 import { FACINGS } from 'core/playerView';
+
+/** Level fields with a place of their own in the model. */
+const LEVEL_FIELDS = [
+  'id',
+  'name',
+  'difficulty',
+  'tempo',
+  'keySignature',
+  'timeSignature',
+  'teaches',
+  'playerStart',
+  'tiles',
+  'entities',
+];
+/** Fields no level has any more: read past, never written. */
+const RETIRED = ['clapDisplacement', 'gridSize', 'floors'];
+/** A gate's or fountain's fields the model holds elsewhere or checks. */
+const PLACED_FIELDS = ['type', 'position', 'id', 'facing', 'link', 'staffGroups'];
+
+/** `source`'s fields but those named (and the retired ones), undefined left out. */
+function fieldsBut(source, names) {
+  return Object.fromEntries(
+    Object.entries(source || {}).filter(
+      ([key, value]) => value !== undefined && !names.includes(key) && !RETIRED.includes(key)
+    )
+  );
+}
 
 /**
  * Serialize an EditorPuzzleModel into a puzzle JSON object.
@@ -51,6 +82,10 @@ export function serializePuzzle(model) {
     json.teaches = metadata.teaches;
   }
 
+  // The fields the editor has no controls for (`tempoPath`, ...), as read
+  // (none in a level made here)
+  Object.assign(json, metadata.extra);
+
   json.playerStart = playerSpawn
     ? { x: playerSpawn.x, y: playerSpawn.y, z: playerSpawn.z }
     : { x: 0, y: 0, z: 0 };
@@ -75,17 +110,18 @@ function serializeEntity(entity) {
 
   switch (entity.type) {
     case 'creature': {
-      const data = {};
-      if (entity.data.song) data.song = entity.data.song;
-      if (entity.data.interval != null) data.interval = entity.data.interval;
-      if (entity.data.audibleRange != null) data.audibleRange = entity.data.audibleRange;
+      const data = Object.fromEntries(
+        Object.entries(entity.data).filter(([, value]) => value !== undefined && value !== null)
+      );
       return { type: 'creature', position, data };
     }
 
     case 'gate': {
+      // (`alwaysOpen`, `ending`, `mode`, `earRange`, `turns`, ... as read)
       const gateResult = {
         type: 'gate',
         position,
+        ...fieldsBut(entity.data, [...PLACED_FIELDS, 'gateId']),
         song: entity.data.song || [],
       };
       // Stable id + doorway facing (always present — assigned on place/import).
@@ -101,11 +137,6 @@ function serializeEntity(entity) {
           gateId: entity.data.link.gateId,
         };
       }
-      // Permanently-open face (one-way doors / escape hatches): preserved
-      // through the editor round-trip.
-      if (entity.data.alwaysOpen) gateResult.alwaysOpen = true;
-      // Demo-ending arrival gate (thanks-for-playing overlay): preserved too.
-      if (entity.data.ending) gateResult.ending = true;
       if (entity.data.staffGroups && entity.data.staffGroups.length > 0) {
         gateResult.staffGroups = entity.data.staffGroups;
       }
@@ -116,6 +147,7 @@ function serializeEntity(entity) {
       const fountainResult = {
         type: 'fountain',
         position,
+        ...fieldsBut(entity.data, PLACED_FIELDS),
         song: entity.data.song || [],
       };
       if (entity.data.staffGroups && entity.data.staffGroups.length > 0) {
@@ -179,6 +211,7 @@ export function deserializePuzzle(json) {
     keySignature,
     timeSignature,
     teaches: Array.isArray(json.teaches) ? json.teaches : null,
+    extra: fieldsBut(json, LEVEL_FIELDS),
   });
 
   // Player spawn
@@ -255,15 +288,11 @@ function deserializeEntity(model, entity) {
 
   switch (entity.type) {
     case 'creature':
-      model.addEntity('creature', x, y, z, {
-        song: entity.data.song,
-        interval: entity.data.interval,
-        audibleRange: entity.data.audibleRange,
-      });
+      model.addEntity('creature', x, y, z, fieldsBut(entity.data, []));
       break;
 
     case 'gate': {
-      const gateData = { song: entity.song };
+      const gateData = fieldsBut(entity, PLACED_FIELDS);
       // Stable id + facing; missing ones are auto-assigned/defaulted by the
       // post-pass in deserializePuzzle (needs the full gate list for uniqueness).
       if (isValidGateId(entity.id)) gateData.gateId = entity.id;
@@ -271,8 +300,6 @@ function deserializeEntity(model, entity) {
       if (entity.link && entity.link.puzzleId && entity.link.gateId) {
         gateData.link = { puzzleId: entity.link.puzzleId, gateId: entity.link.gateId };
       }
-      if (entity.alwaysOpen) gateData.alwaysOpen = true;
-      if (entity.ending) gateData.ending = true;
       if (entity.staffGroups) {
         gateData.staffGroups = entity.staffGroups;
       }
@@ -281,7 +308,7 @@ function deserializeEntity(model, entity) {
     }
 
     case 'fountain': {
-      const fountainData = { song: entity.song };
+      const fountainData = fieldsBut(entity, PLACED_FIELDS);
       if (entity.staffGroups) {
         fountainData.staffGroups = entity.staffGroups;
       }

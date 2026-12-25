@@ -12,6 +12,9 @@ This document defines the structure for Resound puzzle files.
   "gridSize": number,                // OLDER levels only (no `tiles`): grid dimension. A
                                      // tile-built level has no grid and no gridSize
   "tempo": number,                   // BPM (typically 120)
+  "tempoPath": [                     // OPTIONAL: the pulse by PLACE (see "Tempo path")
+    { "at": [number, number], "tempo": number }
+  ],
   "clapDisplacement": "string",      // RETIRED 2026-11-23 (clapping removed): ignored if present,
                                      // never written by the editor
   "teaches": ["string"],             // OPTIONAL: key-hint verbs this puzzle teaches — any of
@@ -66,6 +69,9 @@ This document defines the structure for Resound puzzle files.
                                      // open (never closes, no performance needed).
                                      // On one side of a linked pair = a ONE-WAY door
                                      // (mirroring is skipped for such pairs).
+      "mode": "string",              // Gates only, OPTIONAL: "chord" (see "Gate fields")
+      "earRange": number,            // Gates only, OPTIONAL: hears no farther than this
+      "turns": boolean,              // Gates only, OPTIONAL: this door turns the player
       "ending": boolean,             // Gates only, OPTIONAL: arriving through this
                                      // gate (as a crossing destination) ends the demo
                                      // — the dismissible thanks-for-playing overlay
@@ -83,6 +89,9 @@ This document defines the structure for Resound puzzle files.
         ],
         "interval": number,          // Beats between song STARTS (creatures only); under the song's length: back to back, the song's length rounded up to a beat
         "audibleRange": number,      // Audio range in world units (creatures only)
+        "phase": number, "drone": boolean, "size": number, "maxSpeed": number,
+        "ambient": boolean, "ambientAfter": ..., "ambientLock": number,
+                                     // all OPTIONAL: see "Creature fields"
         "clapDisplacement": "string" // RETIRED 2026-11-23: ignored if present
       },
       "song": [                      // For gates and fountains (different format)
@@ -100,6 +109,40 @@ This document defines the structure for Resound puzzle files.
   ]
 }
 ```
+
+A position may be fractional for a creature (it stands off its cell's centre,
+which must have floor). The editor keeps every field it has no control for.
+
+### Creature fields (all in `data`, all optional)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `phase` | 0 | The beat (modulo its period) its songs start on |
+| `drone` | false | Holds its one pitch without end; `interval` and `phase` mean nothing |
+| `size` | 0.9 | Body radius, world units |
+| `maxSpeed` | 8 | Top drift speed, units/s. 0 = HEAVY: no harmony moves it, a push does |
+| `ambient` | false | Sings for the player only: no gate hears it, no force, no body, never taken |
+| `ambientAfter` | none | Ambient only: hidden and silent until this gate has once opened: a gate id of this level, or `{ "puzzleId", "gateId" }` |
+| `ambientLock` | its period | With `ambientAfter`: its first song starts on the next beat on `phase` modulo this (4 = the next bar) |
+
+### Gate fields (at the gate's root, all optional)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `mode` | timed | `"chord"`: opens once exactly its song's pitches have sounded together for a beat, nothing else in its ear; rhythm ignored |
+| `earRange` | none | World units: hears a source within the smaller of the source's range and this. Caps this face only |
+| `turns` | false | With both faces of a door saying so, a crossing turns the player by the angle between their `facing`s |
+
+A gate's `song` may be `{ "voices": [{ "id", "clef"?, "notes": [...] }] }`: parts
+sounding together, each as long as the others. They are drawn two to a staff,
+braced. A song of rests only belongs on an `alwaysOpen` face (a doorway).
+
+### Tempo path
+
+`tempoPath` lists points (`at`: grid x, z) with a tempo each: the pulse where
+the player stands is the tempo at the nearest point of that polyline
+(interpolated along it, held past its ends). `tempo` is then only the tempo a
+world entered here starts at.
 
 ### Waystone (`type: "waystone"`; old name `"cleanser"`)
 
@@ -219,8 +262,7 @@ The `direction` field indicates which edge is the **high end**:
 ## Gate Links (Portals)
 
 A gate may carry a `link` referencing a gate in **another puzzle** — the gate
-becomes a door between the two areas. While such a gate is open (play-to-pass,
-as always), the target area is visible through the doorway and walking through
+becomes a door between the two areas. While such a gate is open, the target area is visible through the doorway and walking through
 transitions the player there, arriving at the linked partner gate.
 
 A link may also target a gate in the **same puzzle** (an in-level teleport
@@ -237,8 +279,9 @@ link to **itself** (validation error).
   both files in sync automatically; do not hand-author one-way links.
 - **The world graph is derived**, not stored: scanning all puzzle files' links
   yields the graph of gate-connected areas (used for on-demand area loading).
-- **Tempo/key should match** across linked puzzles (both areas are live at
-  once and share the musical clock). The editor warns on mismatch.
+- **Tempo may differ** across linked puzzles: they share one clock, and the
+  pulse glides half way at the door. The editor warns on a mismatch of tempo
+  or key.
 - **A linked pair shares one song**: both gates of a link carry the SAME
   `song` (the pair is one door — it mirrors its open state at runtime). The
   editor unifies songs at link time and errors when a same-puzzle pair's

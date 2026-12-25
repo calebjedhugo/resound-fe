@@ -370,6 +370,96 @@ describe('PuzzleValidator', () => {
     });
   });
 
+  describe('songs of chords, voices and rests', () => {
+    const rest = { rest: true, length: '1/4' };
+    const C4 = { pitch: 'C4', length: '1/4' };
+    const E4 = { pitch: 'E4', length: '1/4' };
+    const creature = (song, more) => ({ song, interval: 8, audibleRange: 30, ...more });
+    const songMessages = () => {
+      const { errors, warnings } = validatePuzzle(model);
+      return [...errors, ...warnings].filter((m) => /song|pitch|length/.test(m));
+    };
+
+    beforeEach(() => model.setPlayerSpawn(5, 0, 5));
+
+    it('reads a nested step as a chord, in a gate and in a creature', () => {
+      model.addEntity('creature', 7, 0, 7, creature([[C4, E4], rest, C4]));
+      model.addEntity('gate', 8, 0, 8, { song: [[C4, E4]] });
+      expect(songMessages()).toEqual([]);
+    });
+
+    it('reads every voice of a voices song', () => {
+      const voices = (...lines) => ({ voices: lines.map((notes, i) => ({ id: `v${i}`, notes })) });
+      model.addEntity('creature', 7, 0, 7, creature([C4, rest]));
+      model.addEntity('gate', 8, 0, 8, { song: voices([C4], [rest]) });
+      expect(songMessages()).toEqual([]);
+      model.addEntity('gate', 9, 0, 9, {
+        song: voices([C4], [{ pitch: 'H9', length: '1/4' }], [{ pitch: 'E4', length: '2' }]),
+      });
+      const messages = songMessages();
+      expect(messages.some((m) => /invalid pitch "H9"/.test(m))).toBe(true);
+      expect(messages.some((m) => /invalid length "2"/.test(m))).toBe(true);
+      expect(messages.some((m) => /no creature sings.*E4/.test(m))).toBe(true);
+    });
+
+    it('a song of rests is a doorway’s: an error anywhere but on an always open face', () => {
+      model.addEntity('gate', 8, 0, 8, { song: [rest], alwaysOpen: true });
+      expect(songMessages()).toEqual([]);
+      model.addEntity('gate', 9, 0, 9, { song: [rest] });
+      expect(songMessages()).toEqual([expect.stringMatching(/^Gate .*only rests/)]);
+    });
+
+    it('an ambient voice covers no pitch and opens nothing', () => {
+      model.addEntity('creature', 7, 0, 7, creature([C4], { ambient: true }));
+      model.addEntity('gate', 8, 0, 8, { song: [C4] });
+      const messages = songMessages();
+      expect(messages.some((m) => /no creature sings/.test(m))).toBe(true);
+      expect(messages.some((m) => /exact song/.test(m))).toBe(false);
+    });
+
+    it('a gate that also hears a pitch it does not want does not open on its own', () => {
+      model.addEntity('creature', 7, 0, 7, creature([C4]));
+      model.addEntity('creature', 7, 0, 9, creature([E4]));
+      model.addEntity('gate', 8, 0, 8, { song: [C4] });
+      expect(songMessages()).toEqual([]);
+    });
+
+    it('a door into another puzzle may be sung to from there; other gates by a voice carried in', () => {
+      model.addEntity('gate', 8, 0, 8, {
+        song: [C4],
+        gateId: 'out',
+        link: { puzzleId: 'elsewhere', gateId: 'in' },
+      });
+      expect(songMessages()).toEqual([]);
+      model.addEntity('gate', 9, 0, 9, { song: [E4], gateId: 'g' });
+      const [message, ...others] = songMessages();
+      expect(others).toEqual([]);
+      expect(message).toMatch(/E4/);
+      expect(message).toMatch(/carried in/);
+      expect(message).not.toMatch(/unsolvable/);
+    });
+  });
+
+  it('a creature may stand off the centre of its cell, not off the floor', () => {
+    model.setPlayerSpawn(5, 0, 5);
+    model.addEntity('creature', 14.4, 0, -0.4, { song: [{ pitch: 'C4', length: '1/4' }] });
+    const noFloor = () => validatePuzzle(model).errors.filter((e) => /no floor/.test(e));
+    expect(noFloor()).toEqual([]);
+    model.addEntity('creature', 14.6, 0, 0, { song: [{ pitch: 'C4', length: '1/4' }] });
+    expect(noFloor()).toHaveLength(1);
+  });
+
+  it('a gate on a terrace one cell wide needs no wall beside it: there is no way round', () => {
+    model.setPlayerSpawn(5, 0, 5);
+    model.addTiles([15, 16, 17].map((x) => ({ x, y: 0, z: 7 })));
+    model.addEntity('gate', 16, 0, 7, { song: [{ pitch: 'C4', length: '1/4' }] });
+    const wallWarnings = () =>
+      validatePuzzle(model).warnings.filter((w) => /adjacent wall/.test(w));
+    expect(wallWarnings()).toEqual([]);
+    model.addTiles([{ x: 16, y: 0, z: 8 }]);
+    expect(wallWarnings()).toHaveLength(1);
+  });
+
   describe('solvability reads the pitch a creature SOUNDS', () => {
     it('a creature singing F5 covers a gate wanting E#5 (and B3 covers Cb4)', () => {
       model.setPlayerSpawn(5, 0, 5);
