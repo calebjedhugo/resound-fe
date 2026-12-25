@@ -54,6 +54,14 @@ const HALO_FLARE_GROWTH = 0.9;
 
 const MAX_REFLECTIONS = 3;
 
+// AMBIENT VOICES (Creature.ambient) are ECLIPSES: a still black disc whose
+// light is all behind it, a corona that lengthens as it sings. Silent, one
+// keeps its colour, dimmed: a pilot light, this far lit...
+const PILOT_EXCITE = 0.92;
+const PILOT_LUM = 0.8; // ...at this share of its lightness
+const PILOT_HALO = 0.52; // ...with this much corona
+const ECLIPSE_HALO_RADIUS = 3.1; // the corona's, relative to body radius
+
 // Shared by every creature in every area — flagged so Entity.dispose (which
 // frees a mesh tree's resources) never frees them
 const BODY_GEOMETRY = new THREE.SphereGeometry(1, 48, 32);
@@ -121,6 +129,7 @@ const BODY_VERTEX = /* glsl */ `
   varying vec3 vNormalV;
   varying vec3 vViewV;
   varying float vDraw;
+  uniform float uEclipse;
   #include <common>
   #include <clipping_planes_pars_vertex>
   ${SUCK_GLSL}
@@ -136,6 +145,7 @@ const BODY_VERTEX = /* glsl */ `
     vObj = position;
     vec3 n = normal;
     vDraw = 0.0;
+    if (uEclipse > 0.5) p = position; // a perfect, still disc
     if (uSuck > 0.0) {
       // Drawn into the pole's tip; the normal of the deformed surface by
       // finite differences along two tangents
@@ -184,6 +194,8 @@ const BODY_FRAGMENT = /* glsl */ `
   varying vec3 vNormalV;
   varying vec3 vViewV;
   varying float vDraw;
+  uniform float uEclipse; // 1: an ambient voice
+  uniform float uVoice; // ...how far it is singing, 0..1
   #include <common>
   #include <clipping_planes_pars_fragment>
   ${NOISE_GLSL}
@@ -320,8 +332,19 @@ const BODY_FRAGMENT = /* glsl */ `
       // smoke and pewter, not the floor showing through glass
       float litA = clamp(0.45 + 0.55 * depth + filA + filB + uDensity, 0.0, 1.0);
 
-      col = mix(bubbleCol, litCol, uExcite);
-      a = mix(bubbleA, litA, uExcite);
+      if (uEclipse > 0.5) {
+        // Black, its own colour only a breath inside it: the light is behind
+        // it (the halo's corona) and at its limb
+        float limb = pow(rim, 5.0);
+        float arcs = (filB + 0.6 * filA) * smoothstep(0.3, 0.8, rim);
+        litCol = uMain * 0.004 + uGlow * uLum * limb * (0.7 + 1.1 * uVoice)
+               + uAccent * uLum * arcs * (0.15 + 0.75 * uVoice);
+        litCol += vec3(0.5) * limb * uFlare;
+        litA = 0.97;
+      }
+      float lit = uEclipse > 0.5 ? 1.0 : uExcite;
+      col = mix(bubbleCol, litCol, lit);
+      a = mix(bubbleA, litA, lit);
     }
     // On the pole: the body glows in its own light as it is drawn in, the
     // stretch nearest the tip brightest (energy pouring into the pole)
@@ -343,6 +366,9 @@ const BODY_FRAGMENT = /* glsl */ `
 // the creature's floor so the floor never slices it with a hard edge.
 const HALO_VERTEX = /* glsl */ `
   uniform float uPull;
+  varying vec3 vEye;
+  varying vec3 vCentre;
+  varying float vRadius;
   varying vec2 vUv;
   varying float vWorldY;
   #include <common>
@@ -356,6 +382,9 @@ const HALO_VERTEX = /* glsl */ `
     float pull = min(uPull, max(dist - 0.2, 0.0));
     float k = (dist - pull) / max(dist, 1e-4);
     vec4 mvPosition = vec4((centre.xyz + vec3(position.xy * radius, 0.0)) * k, 1.0);
+    vEye = mvPosition.xyz;
+    vCentre = centre.xyz;
+    vRadius = radius;
 
     vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
     vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
@@ -379,11 +408,19 @@ const HALO_FRAGMENT = /* glsl */ `
   uniform vec3 uRefl2;
   uniform vec3 uReflW;
   uniform float uGhost;
+  uniform float uEclipse;
+  uniform float uVoice;
+  uniform float uSeed;
+  uniform float uBodyR; // the body's radius, in halo radii
+  varying vec3 vEye;
+  varying vec3 vCentre;
+  varying float vRadius;
   varying vec2 vUv;
   varying float vWorldY;
   #include <common>
   #include <clipping_planes_pars_fragment>
   ${CUT_FRAGMENT_GLSL}
+  ${NOISE_GLSL}
 
   void main() {
     #include <clipping_planes_fragment>
@@ -394,6 +431,23 @@ const HALO_FRAGMENT = /* glsl */ `
     // Strongest around the body, weaker across its face: the aura must not
     // wash out the body's own colour (a dark red stays dark)
     float glow = exp(-r * r * 4.0) * (1.0 - r) * mix(0.3, 1.0, smoothstep(0.25, 0.5, r));
+    if (uEclipse > 0.5) {
+      // The corona: light only outside the disc, combed into still, uneven
+      // streamers that lengthen as it sings. r is how far this sight passes
+      // from its centre: exact against the ball's outline, however far off
+      // the view's axis it is
+      float quadR = r;
+      r = length(cross(normalize(vEye), vCentre)) / vRadius;
+      float x = max(r - uBodyR, 0.0) / (1.0 - uBodyR);
+      vec2 dir = q / max(r, 1e-4);
+      float broad = 0.6 * vnoise(vec3(dir * 1.9 + 5.37, uSeed + uTime * 0.05))
+                  + 0.4 * vnoise(vec3(dir.yx * 3.7 + 9.71, uSeed + uTime * 0.07));
+      float fine = vnoise(vec3(dir * 9.0, uSeed * 2.0 + uTime * 0.12));
+      float reach = (0.10 + 0.42 * broad * broad + 0.16 * fine) * (0.55 + 0.75 * uVoice);
+      glow = exp(-x / reach) * (0.55 + 0.45 * fine) * (1.0 - smoothstep(0.55, 1.0, max(r, quadR)));
+      glow += exp(-x * 26.0) * 0.9; // the inner corona, a hair of light
+      glow *= smoothstep(uBodyR - 0.012, uBodyR + 0.004, r) * 1.15;
+    }
     // Reflections orbit the halo as coloured arcs
     float ang = atan(q.y, q.x) + uTime * 0.9;
     float a0 = uReflW.x * smoothstep(0.1, 0.9, sin(ang));
@@ -439,6 +493,8 @@ const BODY_MATERIAL = new THREE.ShaderMaterial({
     uSuck: { value: 0 },
     uTip: { value: new THREE.Vector3(0, 0, 1) },
     uGhost: { value: 0 },
+    uEclipse: { value: 0 },
+    uVoice: { value: 0 },
     ...colourUniforms(),
   },
   vertexShader: BODY_VERTEX,
@@ -454,6 +510,10 @@ const HALO_MATERIAL = new THREE.ShaderMaterial({
     uFloorY: { value: 0 },
     uPull: { value: 1 },
     uGhost: { value: 0 },
+    uEclipse: { value: 0 },
+    uVoice: { value: 0 },
+    uSeed: { value: 0 },
+    uBodyR: { value: 1 / HALO_RADIUS },
     ...colourUniforms(),
   },
   vertexShader: HALO_VERTEX,
@@ -507,6 +567,8 @@ function bindBody(look) {
   to.uSeed.value = from.uSeed.value;
   to.uSuck.value = from.uSuck.value;
   to.uGhost.value = from.uGhost.value;
+  to.uEclipse.value = from.uEclipse.value;
+  to.uVoice.value = from.uVoice.value;
   if (from.uSuck.value > 0) to.uTip.value.copy(from.uTip.value);
   // The rest is read only by the lit branch (uExcite > 0) and the pole's
   // glow (uSuck > 0): a silent bubble leaves the last lit creature's values
@@ -526,6 +588,12 @@ function bindHalo(look) {
   to.uFloorY.value = from.uFloorY.value;
   to.uPull.value = from.uPull.value;
   to.uGhost.value = from.uGhost.value;
+  to.uEclipse.value = from.uEclipse.value;
+  if (from.uEclipse.value > 0) {
+    to.uVoice.value = from.uVoice.value;
+    to.uSeed.value = from.uSeed.value;
+    to.uBodyR.value = from.uBodyR.value;
+  }
   copyHaloColours(to, from);
   HALO_MATERIAL.uniformsNeedUpdate = true;
 }
@@ -716,9 +784,12 @@ function sameHarmony(a, b) {
 class CreatureLook {
   /**
    * @param {number} size - body radius in world units
+   * @param {{ambient?: boolean}} [kind] - ambient: the eclipse of a voice
+   *   that is only heard (it hangs fixed: no bob)
    */
-  constructor(size) {
+  constructor(size, { ambient = false } = {}) {
     this.size = size;
+    this.ambient = ambient;
 
     // Envelope state (visual only)
     this._lit = 0; // 0 bubble .. 1 ball lightning
@@ -772,6 +843,9 @@ class CreatureLook {
       uSuck: { value: 0 },
       uTip: { value: new THREE.Vector3(0, 0, 1) },
       uGhost: { value: 0 }, // the editor's cutaway only (setGhost)
+      uEclipse: { value: ambient ? 1 : 0 },
+      uVoice: { value: 0 },
+      uBodyR: { value: 1 / HALO_RADIUS },
       ...colourUniforms(),
     };
 
@@ -1069,7 +1143,7 @@ class CreatureLook {
   }
 
   _applyBob() {
-    const bob = Math.sin(this._bobPhase) * BOB_AMPLITUDE;
+    const bob = this.ambient ? 0 : Math.sin(this._bobPhase) * BOB_AMPLITUDE;
     const k = this._hush;
     if (k > 0) {
       const r = this.size * (1 - 0.35 * k);
@@ -1117,7 +1191,16 @@ class CreatureLook {
     u.uRefl2.value.set(c2[0], c2[1], c2[2]);
     u.uReflW.value.set(refl[0].weight, refl[1].weight, refl[2].weight);
 
-    const haloRadius = this.size * (HALO_RADIUS + HALO_FLARE_GROWTH * this._flare);
+    if (this.ambient) {
+      const voice = this._lit;
+      u.uVoice.value = voice;
+      u.uExcite.value = Math.max(voice, PILOT_EXCITE);
+      u.uLum.value = this._lum * (PILOT_LUM + (1 - PILOT_LUM) * voice);
+      u.uIntensity.value = Math.max(glow, PILOT_HALO);
+    }
+    const haloSpan = this.ambient ? ECLIPSE_HALO_RADIUS : HALO_RADIUS;
+    const haloRadius = this.size * (haloSpan + HALO_FLARE_GROWTH * this._flare);
+    u.uBodyR.value = this.size / haloRadius;
     this.halo.scale.set(haloRadius, haloRadius, haloRadius);
     this.halo.visible = u.uIntensity.value > 0.002;
     if (this._suck > 0) this._writeSuck();

@@ -273,4 +273,25 @@ describe('Ambient voices', () => {
     expect(rebuilt.mesh.visible).toBe(true);
     expect(((rebuilt.nextSingBeat % 8) + 8) % 8).toBe(2);
   });
+
+  it('it looks unlike a creature the pole can take (the eclipse), in its own song’s colour before its first note', async () => {
+    enter([
+      { type: 'gate', id: 'g', position: { x: 2, y: 0, z: 2 }, song: [C4] },
+      {
+        type: 'creature',
+        position: { x: 6, y: 1, z: 6 },
+        data: { song: [CS4], interval: 64, phase: 40, audibleRange: 9, ambient: true },
+      },
+      {
+        type: 'creature',
+        position: { x: 9, y: 0, z: 9 },
+        data: { song: [CS4], interval: 64, phase: 40, audibleRange: 9 },
+      },
+    ]);
+    const [voice, other] = creatures();
+    await frame();
+    expect([voice.look.ambient, other.look.ambient]).toEqual([true, false]);
+    expect(voice.look.harmonyColour).not.toBeNull();
+    expect(other.look.harmonyColour).toBeNull();
+  });
 });

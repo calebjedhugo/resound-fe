@@ -274,6 +274,19 @@ describe('Every look gameplay can show is compiled behind the start gate', () =>
     expect(coldPrograms(gameState.activeArea.group)).toEqual([]);
   });
 
+  it('an ambient voice, silent and singing (the eclipse draws with the creatures’ own programs)', () => {
+    const look = new CreatureLook(1, { ambient: true });
+    look.update(0.016, false);
+    expect(look.halo.visible).toBe(true); // its corona, silent too
+    expect(coldPrograms(look.object)).toEqual([]);
+    look.noteOn();
+    look.update(0.016, true);
+    expect(coldPrograms(look.object)).toEqual([]);
+    const ordinary = new CreatureLook(1);
+    expect(look.body.material).toBe(ordinary.body.material);
+    expect(look.halo.material).toBe(ordinary.halo.material);
+  });
+
   it('a hushed creature, and one hushed under the pole', () => {
     const look = new CreatureLook(1);
     look.setHushed(true, true);

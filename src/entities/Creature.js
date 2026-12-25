@@ -365,7 +365,7 @@ class Creature extends Entity {
   }
 
   createMesh() {
-    this.look = new CreatureLook(this.size);
+    this.look = new CreatureLook(this.size, { ambient: this.ambient });
     this.mesh = this.look.object;
     this.placeMesh();
   }
@@ -559,6 +559,10 @@ class Creature extends Entity {
       this._collectHeardNotes(chord);
       harmony = messiaenColourCached(chord);
       luminosity = registerLuminosity(chord);
+    } else if (this.ambient && this.look.harmonyColour === null) {
+      // Before its first note an ambient voice shows its own song's colour
+      harmony = this.ownHarmony();
+      luminosity = this._ownLum;
     }
     this.look.update(deltaTime, sounding, harmony, luminosity);
   }

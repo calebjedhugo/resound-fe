@@ -67,6 +67,43 @@ describe('The hushed look', () => {
   });
 });
 
+describe('The look of an ambient voice (the eclipse)', () => {
+  it('hangs fixed, keeps a dimmed corona while silent, and brightens as it sings', () => {
+    const look = new CreatureLook(S, { ambient: true });
+    const u = look._uniforms;
+    expect(u.uEclipse.value).toBe(1);
+    run(look, 1);
+    expect(look.float.position.y).toBe(0); // no bob
+    expect(look.halo.visible).toBe(true);
+    expect(u.uVoice.value).toBe(0);
+    const [silentHalo, silentLum] = [u.uIntensity.value, u.uLum.value];
+    expect(silentHalo).toBeGreaterThan(0);
+    look.noteOn();
+    run(look, 0.1, true);
+    expect(look.float.position.y).toBe(0);
+    expect(u.uVoice.value).toBe(1);
+    expect(u.uIntensity.value).toBeGreaterThan(silentHalo);
+    expect(u.uLum.value).toBeGreaterThan(silentLum);
+    run(look, 2);
+    expect(u.uIntensity.value).toBeCloseTo(silentHalo, 2);
+  });
+
+  it('the shared materials take it one draw at a time: an ordinary creature drawn after it is no eclipse', () => {
+    const ambient = new CreatureLook(S, { ambient: true });
+    const ordinary = new CreatureLook(S);
+    for (const look of [ambient, ordinary]) look.update(0.016, false);
+    for (const part of ['body', 'halo']) {
+      const { uniforms } = ambient[part].material;
+      ambient[part].onBeforeRender();
+      expect(uniforms.uEclipse.value).toBe(1);
+      ordinary[part].onBeforeRender();
+      expect(uniforms.uEclipse.value).toBe(0);
+    }
+    expect(ordinary.halo.visible).toBe(false); // silent: no halo, as ever
+    expect(ordinary._uniforms.uExcite.value).toBe(0);
+  });
+});
+
 describe('A hushed creature', () => {
   afterEach(() => PortalManager.reset());
 

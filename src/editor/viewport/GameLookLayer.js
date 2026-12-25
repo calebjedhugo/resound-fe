@@ -433,7 +433,9 @@ export default class GameLookLayer {
     const position = this._floorPoint(entity);
     switch (entity.type) {
       case 'creature': {
-        const look = new CreatureLook(data.size || DEFAULT_CREATURE_SIZE);
+        const look = new CreatureLook(data.size || DEFAULT_CREATURE_SIZE, {
+          ambient: Boolean(data.ambient),
+        });
         look.place(position);
         return { type: 'creature', object: look.object, look, notes: [] };
       }
