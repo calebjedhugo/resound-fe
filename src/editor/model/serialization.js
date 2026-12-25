@@ -202,7 +202,8 @@ export function deserializePuzzle(json) {
     timeSignature = json.timeSignature;
   }
 
-  // Metadata
+  // Metadata (`extra`: the fields the editor has no controls for, if any)
+  const extra = fieldsBut(json, LEVEL_FIELDS);
   model.setMetadata({
     id: json.id,
     name: json.name,
@@ -211,7 +212,7 @@ export function deserializePuzzle(json) {
     keySignature,
     timeSignature,
     teaches: Array.isArray(json.teaches) ? json.teaches : null,
-    extra: fieldsBut(json, LEVEL_FIELDS),
+    extra: Object.keys(extra).length > 0 ? extra : undefined,
   });
 
   // Player spawn
