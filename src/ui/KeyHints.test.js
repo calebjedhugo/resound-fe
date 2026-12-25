@@ -12,6 +12,8 @@ import * as THREE from 'three';
 import gameState from 'core/GameState';
 import Gamepad from 'core/Gamepad';
 import HintMemory from 'core/HintMemory';
+import AbsorbManager from 'core/AbsorbManager';
+import Tape from 'core/Tape';
 import InputDevice from 'core/InputDevice';
 import KeyHints from 'ui/KeyHints';
 
@@ -151,6 +153,49 @@ describe('A hint on screen swaps its glyph in place', () => {
   });
 });
 
+describe('The hint for the slot strip’s cursor', () => {
+  const cursorHint = () => document.getElementById('hint-cursor');
+  const data = { song: [{ pitch: 'C4', length: '1/4' }], interval: 4, audibleRange: 9, size: 1 };
+  const isUp = () => {
+    hints.update(0.016);
+    return cursorHint().style.opacity === '1';
+  };
+
+  it('shows once two slots hold a creature, whatever the puzzle teaches; the press that moves the cursor retires it for good', async () => {
+    ctx.loadPuzzle('recording-basic');
+    HintMemory.arm([]);
+    expect(isUp()).toBe(false);
+    ctx.setInventorySlot(0, data);
+    expect(isUp()).toBe(false);
+    ctx.setInventorySlot(1, data);
+    expect(isUp()).toBe(true);
+    expect([...cursorHint().children].map((el) => el.dataset.glyph)).toEqual(['◄', '►']);
+
+    gameState.player.activeSlot = 0;
+    Tape.left(); // nowhere to go: the lesson isn't learnt
+    expect(isUp()).toBe(true);
+    Tape.right();
+    expect(isUp()).toBe(false);
+    HintMemory.arm(null); // a crossing
+    expect(isUp()).toBe(false);
+  });
+
+  it('shows a pad its shoulder buttons', () => {
+    pickUpPad('playstation');
+    expect([...cursorHint().children].map((el) => el.dataset.glyph)).toEqual(['L1', 'R1']);
+  });
+
+  it('waits while the pole works', async () => {
+    await standBesideACreature();
+    ctx.setInventorySlot(0, data);
+    ctx.setInventorySlot(1, data);
+    expect(isUp()).toBe(true);
+    AbsorbManager.absorb();
+    expect(AbsorbManager.busy).toBe(true);
+    expect(isUp()).toBe(false);
+  });
+});
+
 describe('No frame draws or uploads a glyph', () => {
   const countCanvases = () => {
     const created = [];
@@ -188,8 +233,8 @@ describe('No frame draws or uploads a glyph', () => {
     pressKey();
     pickUpPad('playstation');
 
-    // Two sprites, two sticks and the deploy button
-    expect(drawn).toBe(5);
+    // Two sprites, two sticks, the deploy button and the two shoulders
+    expect(drawn).toBe(7);
     expect(canvases).toHaveLength(drawn);
     expect(hints.releaseSprite.material.map).toBe(cross);
   });

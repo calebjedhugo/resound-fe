@@ -35,6 +35,12 @@ import { makeGlyphCanvas, makeGlyphElement } from 'ui/glyphCanvas';
  *              "g again to cancel" included: retires only when a deployed
  *              pad is removed or walked through (DeployManager retires it).
  *
+ *   cursor   - "◄ ►" over the slot strip while two or more slots hold a
+ *              creature: which one Space lets out is the player's to choose.
+ *              No lesson of a puzzle's: it shows wherever that first
+ *              happens, and retires on the first press that moves the
+ *              cursor (core/Tape)
+ *
  * The glyphs follow the device in hand (core/InputDevice): keycaps on the
  * keyboard, a controller's own buttons on a pad — its family's face-button
  * marks for R / Space / G, the left and right sticks for the move
@@ -63,6 +69,7 @@ const RELEASE_HINT_HEIGHT = 0.55;
 // The HUD glyphs on a pad, in CSS pixels
 const STICK_PX = 56;
 const FACE_PX = 40;
+const SHOULDER_PX = 30;
 
 /** A camera-facing sprite for an in-world hint; its glyph is set later. */
 function makeHintSprite() {
@@ -146,6 +153,24 @@ class KeyHints {
     `;
     document.body.appendChild(this.deployEl);
 
+    // HUD: the two keys that move the cursor along the slot strip, over it
+    // (ui/InventoryUI, bottom right)
+    this.cursorEl = document.createElement('div');
+    this.cursorEl.id = 'hint-cursor';
+    this.cursorEl.style.cssText = `
+      position: fixed;
+      bottom: 108px;
+      right: 20px;
+      display: flex;
+      gap: 6px;
+      opacity: 0;
+      transition: opacity 0.4s;
+      pointer-events: none;
+      z-index: 1000;
+      animation: hint-breathe 1.6s ease-in-out infinite;
+    `;
+    document.body.appendChild(this.cursorEl);
+
     const style = document.createElement('style');
     style.textContent = `
       @keyframes hint-breathe {
@@ -193,6 +218,7 @@ class KeyHints {
     });
     this.moveEl.replaceChildren(glyphs.move);
     this.deployEl.replaceChildren(glyphs.deploy, this.deployCancelEl);
+    this.cursorEl.replaceChildren(...glyphs.cursor);
   }
 
   /** Draw every hint's glyph for `family` (once per family). */
@@ -209,6 +235,10 @@ class KeyHints {
       };
     });
 
+    const cursor = ['tapeLeft', 'tapeRight'].map((action) => {
+      const glyph = glyphFor(action, family);
+      return family === KEYBOARD ? makeKeycapEl(glyph.label) : makeGlyphElement(glyph, SHOULDER_PX);
+    });
     let move;
     let deploy;
     if (family === KEYBOARD) {
@@ -232,7 +262,7 @@ class KeyHints {
       move.appendChild(makeGlyphElement(glyphFor('look', family), STICK_PX));
       deploy = makeGlyphElement(glyphFor('deploy', family), FACE_PX);
     }
-    return { sprites, move, deploy };
+    return { sprites, move, deploy, cursor };
   }
 
   /** Per-frame evaluation. Call only while PLAYING and the world is awake. */
@@ -242,6 +272,15 @@ class KeyHints {
     this._updateAbsorb();
     this._updateRelease();
     this._updateDeploy();
+    this._updateCursor();
+  }
+
+  _updateCursor() {
+    let held = 0;
+    if (!HintMemory.isPerformed('cursor') && !AbsorbManager.busy) {
+      for (const slot of gameState.player.inventory) if (slot) held += 1;
+    }
+    this.cursorEl.style.opacity = held > 1 ? '1' : '0';
   }
 
   _updateDeploy() {
@@ -320,6 +359,7 @@ class KeyHints {
   hideAll() {
     this.moveEl.style.opacity = '0';
     this.deployEl.style.opacity = '0';
+    this.cursorEl.style.opacity = '0';
     this.absorbSprite.visible = false;
     this.releaseSprite.visible = false;
     this._stillTime = 0;
@@ -333,6 +373,7 @@ class KeyHints {
     );
     this.moveEl.remove();
     this.deployEl.remove();
+    this.cursorEl.remove();
     this.scene.remove(this.absorbSprite);
     this.scene.remove(this.releaseSprite);
   }

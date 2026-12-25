@@ -1,4 +1,5 @@
 import gameState from 'core/GameState';
+import HintMemory from 'core/HintMemory';
 import { TAPE_SLOT_CAP } from 'core/constants';
 
 /**
@@ -20,7 +21,13 @@ class Tape {
   /** Move the cursor left (no wraparound — the tape has a beginning). */
   static left() {
     const { player } = gameState;
-    player.activeSlot = Math.max(0, player.activeSlot - 1);
+    if (player.activeSlot > 0) this._moveCursor(player.activeSlot - 1);
+  }
+
+  /** A press moved the cursor: the ←/→ hint (ui/KeyHints) has done its work. */
+  static _moveCursor(slot) {
+    gameState.player.activeSlot = slot;
+    HintMemory.retire('cursor');
   }
 
   /**
@@ -31,12 +38,12 @@ class Tape {
     const { player } = gameState;
     const last = player.inventory.length - 1;
     if (player.activeSlot < last) {
-      player.activeSlot += 1;
+      this._moveCursor(player.activeSlot + 1);
       return;
     }
     if (player.inventory[last] && player.inventory.length < TAPE_SLOT_CAP) {
       player.inventory.push(null);
-      player.activeSlot = player.inventory.length - 1;
+      this._moveCursor(player.inventory.length - 1);
     }
   }
 

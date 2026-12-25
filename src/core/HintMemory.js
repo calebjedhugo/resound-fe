@@ -34,6 +34,11 @@ class HintMemory {
     return this._performed.has(hintId);
   }
 
+  /** Performed this playthrough, whatever the puzzle teaches? */
+  static isPerformed(hintId) {
+    return this._performed.has(hintId);
+  }
+
   static retire(hintId) {
     this._performed.add(hintId);
   }

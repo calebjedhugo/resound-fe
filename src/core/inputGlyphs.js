@@ -6,8 +6,8 @@
  * A controller's buttons are keys (core/Gamepad): the face button at the
  * bottom of the diamond is Space (release a creature), the left one R
  * (absorb), the top one G (the waystone gate) — the right one is C, which
- * only backs out of menus (no hint names it) — R1/RB moves the tape cursor
- * right, Share/View is P (sound). The Gamepad API's standard
+ * only backs out of menus (no hint names it) — L1/LB and R1/RB move the tape
+ * cursor left and right, Share/View is P (sound). The Gamepad API's standard
  * layout numbers the face buttons by POSITION, so each family's glyph is the
  * label printed at that position: a Switch's bottom button is "B", its right
  * one "A" — the other way round from an Xbox pad. A pad of no known family
@@ -28,41 +28,43 @@ const KEYBOARD_GLYPHS = {
   release: { kind: 'space', name: 'Space' },
   absorb: key('R'),
   deploy: key('G'),
+  tapeLeft: key('◄', 'Left arrow'),
   tapeRight: key('►', 'Right arrow'),
   sound: key('P'),
 };
 
 // Each family's labels: the face buttons by position (null: draw the
-// diamond), the stick names, the right shoulder (the tape cursor's right),
+// diamond), the stick names, the shoulders (the tape cursor's left and right),
 // and the button that toggles sound
 const PAD_LABELS = {
   playstation: {
     face: { bottom: 'Cross', right: 'Circle', left: 'Square', top: 'Triangle' },
     sticks: ['L', 'R'],
-    shoulder: 'R1',
+    shoulders: ['L1', 'R1'],
     sound: 'Share',
   },
   xbox: {
     face: { bottom: 'A', right: 'B', left: 'X', top: 'Y' },
     sticks: ['LS', 'RS'],
-    shoulder: 'RB',
+    shoulders: ['LB', 'RB'],
     sound: 'View',
   },
   switch: {
     face: { bottom: 'B', right: 'A', left: 'Y', top: 'X' },
     sticks: ['L', 'R'],
-    shoulder: 'R',
+    shoulders: ['L', 'R'],
     sound: 'Minus',
   },
-  generic: { face: null, sticks: ['L', 'R'], shoulder: 'RB', sound: 'Select' },
+  generic: { face: null, sticks: ['L', 'R'], shoulders: ['LB', 'RB'], sound: 'Select' },
 };
 
 /** A family's glyph for every action, built once. */
-const padGlyphs = ({ face, sticks, shoulder, sound }) => {
+const padGlyphs = ({ face, sticks, shoulders, sound }) => {
   const glyphs = {
     move: { kind: 'stick', side: 'left', label: sticks[0], name: 'the left stick' },
     look: { kind: 'stick', side: 'right', label: sticks[1], name: 'the right stick' },
-    tapeRight: { kind: 'shoulder', label: shoulder, name: shoulder },
+    tapeLeft: { kind: 'shoulder', label: shoulders[0], name: shoulders[0] },
+    tapeRight: { kind: 'shoulder', label: shoulders[1], name: shoulders[1] },
     sound: { kind: 'button', name: sound },
   };
   Object.entries(FACE_POSITIONS).forEach(([action, position]) => {
@@ -83,7 +85,7 @@ const DUALSENSE = /dualsense|product:\s*0(ce6|df2)|-0?(ce6|df2)-/i;
 
 /**
  * An action's glyph on a family.
- * @param {string} action - move, look, release, absorb, deploy, tapeRight
+ * @param {string} action - move, look, release, absorb, deploy, tapeLeft, tapeRight
  * @param {string} family - core/InputDevice's KEYBOARD or a pad family
  */
 export const glyphFor = (action, family) => (GLYPHS[family] || GLYPHS.generic)[action];
