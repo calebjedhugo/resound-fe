@@ -10,8 +10,8 @@
  *  - STATE: what each of the puzzle's own entities (by its index in the
  *    puzzle's `entities`) had become when its area was pruned — whatever its
  *    `saveState()` returns (a creature: where it stands, its layer, its
- *    drift, its voice and the phase it sings on; a gate: open, a close
- *    pending, its openings, its last completion; a fountain: activated).
+ *    drift, its voice and the phase it sings on; a gate: open, the
+ *    keys taken from it, its openings; a fountain: activated).
  *    buildArea hands it back to the entity it builds (`restoreState`; a
  *    creature is built from it).
  *  - ABSORBED: the puzzle's own creatures the pole has taken. buildArea
@@ -35,8 +35,8 @@ let nextKey = 1;
 const states = new Map(); // puzzleId -> Map<entity index, saved state>
 const absorbed = new Map(); // puzzleId -> Set<entity index>
 const released = new Map(); // puzzleId -> Map<key, saved state>
-// E14 (round 25): every gate that has opened in this world ("<puzzleId>:<gateId>"): what an ambient
-// voice waits for (Creature.ambientAfter), kept across prunes; the gate may be in an unloaded area
+// Every gate that has ever opened ("<puzzleId>:<gateId>"): what an ambient
+// voice waits for (Creature.ambientAfter), its area loaded or not
 const opened = new Set();
 
 const WorldMemory = {
@@ -147,19 +147,19 @@ const WorldMemory = {
     }
   },
 
-  /** E14 (round 25): gate `gateId` of `puzzleId` has opened (Gate.open, every first opening). */
+  /** Gate `gateId` of `puzzleId` has opened (Gate.open). */
   noteOpened(puzzleId, gateId) {
     if (puzzleId && gateId) opened.add(`${puzzleId}:${gateId}`);
   },
 
-  /** E14 (round 25): has that gate ever opened in this world? */
+  /** Has that gate ever opened in this world? */
   hasOpened(puzzleId, gateId) {
     return opened.has(`${puzzleId}:${gateId}`);
   },
 
   /**
-   * E25 (round 28): a key was taken from a gate whose area is not loaded: it is built closed, that
-   * key missing (Gate._missing).
+   * A key was taken from a gate whose area is not loaded: it will be built
+   * closed, that key missing (Gate.keyTaken).
    * @param {string} face - "<puzzleId>:<gateId>"
    * @param {string} song - the taken creature's (Gate songKey)
    */
@@ -167,11 +167,8 @@ const WorldMemory = {
     for (const [puzzleId, here] of states) {
       for (const state of here.values()) {
         if (state.gateId && `${puzzleId}:${state.gateId}` === face) {
-          Object.assign(state, {
-            isOpen: false,
-            holdUntilMs: -Infinity,
-            missing: [...(state.missing || []), song],
-          });
+          state.isOpen = false;
+          state.missing = [...(state.missing || []), song];
         }
       }
     }

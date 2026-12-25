@@ -16,7 +16,6 @@ import { spawnEye, spawnYaw, START_PITCH } from 'core/playerView';
 import NotationDisplay from 'ui/NotationDisplay';
 import { isValidKeySignature } from 'resound-notation/lib/keySignatures';
 import { syncCameraToPlayer } from 'resoundModules/playerControls/motion/motion';
-import { buildSideMaps } from 'core/gateSides';
 
 // Puzzle files fetched for the current world: id -> promise of the validated
 // JSON. A world loads the same files again and again — every crossing loads
@@ -177,8 +176,6 @@ class PuzzleLoader {
   static buildArea(puzzleData) {
     this.normalize(puzzleData);
     const area = new Area(puzzleData);
-    // E23 (round 19): every gate's sides, from the level's walk graph (static: built once)
-    area.sideMaps = buildSideMaps(puzzleData);
     const { entityManager } = area;
 
     // Build elevation grid: exactly the floor tiles the designer built, or
@@ -272,12 +269,13 @@ class PuzzleLoader {
               link: entityData.link,
               // Permanently-open face (one-way doors / escape hatches)
               alwaysOpen: entityData.alwaysOpen,
-              turns: entityData.turns, // E26 (round 22): a door pair that turns
+              // A door pair that turns the player (both faces say so)
+              turns: entityData.turns,
               // Arrival here ends the demo (thanks-for-playing overlay)
               ending: entityData.ending,
-              // E17: a chord gate (mode 'chord'); anything else is timed
+              // 'chord': judged by what sounds together; else timed
               mode: entityData.mode,
-              // E22 (round 18): a gate that hears only near itself (world units)
+              // It hears only this near itself (world units)
               earRange: entityData.earRange,
               gridPosition: entityData.position,
             });

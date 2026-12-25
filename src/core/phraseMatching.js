@@ -30,7 +30,6 @@
 import { worldNow, worldTempo } from 'core/worldTime';
 import ListeningManager, { CHORD_SPREAD_BEATS } from 'core/ListeningManager';
 import SongMatcher from 'core/SongMatcher';
-import gameState from 'core/GameState';
 
 // Silence (in beats) that separates UTTERANCES — used only to segment the
 // heard stream for the debug readout's note count. Matching itself requires
@@ -52,7 +51,8 @@ const TURN_SLACK_BEATS = 1e-6;
 
 /** Do the notes heard at one beat equal one target onset (chord-aware)? */
 function groupMatchesOnset(group, onset) {
-  if (group.notes.some((note) => note.voided)) return false; // sung by a creature since taken (Gate.singerTaken)
+  // (voided: sung by a creature the pole has since reached for, Gate.singerTaken)
+  if (group.notes.some((note) => note.voided)) return false;
   if (onset.notes.length === 1 && group.notes.length === 1) {
     return SongMatcher.notesMatch(group.notes[0], onset.notes[0]);
   }

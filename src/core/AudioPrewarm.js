@@ -187,7 +187,7 @@ const AudioPrewarm = {
   warmArea(area) {
     for (const entity of area.entities) {
       const { instrument } = entity;
-      // E14 (round 25): an ambient voice still waiting for its gate is warmed when it first sings
+      // (an ambient voice still waiting for its gate is built when it sings)
       if (
         entity.type === 'creature' &&
         !entity.ambientWaiting &&

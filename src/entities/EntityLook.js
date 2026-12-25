@@ -229,8 +229,8 @@ const GATE_FRAGMENT = /* glsl */ `
   uniform float uOpacity; // the slab (1 sealed, fading with the song)
   uniform float uProgress; // how far a correct performance has come, 0..1
   uniform float uLockout; // the wrong note's red, decaying over the lockout
-  uniform float uHush; // round 24: an open gate that just hushed a creature, 1 decaying to 0
-  uniform vec3 uHushCol; // ...that creature's colour (display values)
+  uniform float uHush; // it answers a creature it hushed or lost, 1 decaying to 0
+  uniform vec3 uHushCol; // ...in that creature's colour (display values)
   uniform float uGhost; // the editor's cutaway (CutawayLook): 1 = a ghost
   uniform float uEnvTime;
   uniform float uFlash;
@@ -303,7 +303,7 @@ const GATE_FRAGMENT = /* glsl */ `
     edgeCol *= 1.0 + 0.4 * uFlash;
     // A wrong note floods it red, for as long as it stays deaf
     edgeCol = mix(edgeCol, LOCKOUT * 1.4, uLockout);
-    // round 24: an OPEN gate that hushes a creature shows its edges once, in that creature's colour
+    // It hushed a creature, or a key was taken: its edges once in its colour
     edgeCol = mix(edgeCol, uHushCol * 1.4, uHush);
     col = mix(col, LOCKOUT * (0.3 + 0.3 * h), uLockout * 0.6);
     // ...glowing faintly onto the glass beside them
@@ -311,8 +311,8 @@ const GATE_FRAGMENT = /* glsl */ `
     col = mix(col, edgeCol, clamp(lit, 0.0, 1.0));
     // The slab fades with the song; its edges hold on until it ends
     float alpha = max(uOpacity, lit * (1.0 - uProgress * uProgress * uProgress));
-    // ...edges alone while it is open (no slab: uOpacity 0); shut by a take it keeps its slab, and
-    // reads as shut from the first frame
+    // ...the edges alone while it is open (no slab: uOpacity 0); shut by a
+    // take it keeps its slab, and reads as shut from the first frame
     alpha = max(uOpacity > 0.0 ? alpha : alpha * (1.0 - uHush), lit * uHush);
     gl_FragColor = vec4(finish(col, creatureLight(vWorld, n) * 1.2).rgb, alpha);
     if (uGhost > 0.5) {
@@ -337,7 +337,7 @@ export function createGateMaterial(light = NO_LIGHT) {
       uOpacity: { value: 1 },
       uProgress: { value: 0 },
       uLockout: { value: 0 },
-      uHush: { value: 0 }, // round 24: it just hushed a creature: its edges in that creature's colour
+      uHush: { value: 0 },
       uHushCol: { value: new THREE.Vector3(1, 1, 1) },
       uGhost: { value: 0 }, // only the editor's cutaway sets it
     },

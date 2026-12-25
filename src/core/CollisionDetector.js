@@ -29,7 +29,7 @@ const blockersOf = memoizeOnEntityList((entities) => {
   const creatures = [];
   for (const entity of entities) {
     if (entity.type === 'creature') {
-      // E14 (round 25): an ambient voice is no body (nothing collides with it or pushes it)
+      // An ambient voice is no body
       if (!entity.ambient) creatures.push(entity);
     } else if (
       entity.type === 'wall' ||
@@ -266,22 +266,17 @@ class CollisionDetector {
   }
 
   /**
-   * The PLAYER and a SHUT gate (plain or door). From outside it is solid.
-   * A gate can also shut on a player already touching it, or in it: it
-   * closes at the press of R when they take one of its keys (blind test 20:
-   * R from the gate's edge, then a walk on THROUGH it with the key), and a
-   * one-way crossing lands them inside their closed partner face. They can
-   * always get out, and never through:
-   *  - CENTRE OUTSIDE the box, body touching it: only out, never deeper
-   *    (enteringGate, a creature's rule). Sliding along the face is allowed.
-   *  - CENTRE INSIDE, the gate shut by a take (its keys are missing: the
-   *    player may hold them): a door is left across its FACING side only,
-   *    its own room's, the side the pole takes across from there (E27); a
-   *    plain gate by the side of the half they stand in, never past its
-   *    middle. (The pole is refused in a plain gate's cell, so no take shuts
-   *    one round the player's centre; the rule stands so nothing else can.)
-   *  - CENTRE INSIDE, shut for any other reason (a one-way arrival): out by
-   *    any side (DESIGN.md: solid from outside, open from within).
+   * The PLAYER and a SHUT gate. From outside it is solid. It can also shut
+   * on a player touching it, or in it — at the press of R that takes one of
+   * its keys — and a one-way crossing lands them in their closed partner
+   * face. They can always get out, never THROUGH with the key:
+   *  - body touching it, centre outside: only out or along the face, never
+   *    deeper (enteringGate);
+   *  - centre inside, shut by a take: a door is left across its FACING side
+   *    only, its own room's (where the pole takes across: core/poleReach);
+   *    a plain gate on the half they stand in, never past its middle;
+   *  - centre inside, shut otherwise (a one-way arrival): out by any side
+   *    (DESIGN.md: solid from outside, open from within).
    * @returns {boolean} true if the gate blocks this candidate
    */
   static shutGateBlocks(gate, position, radius, fromPosition) {

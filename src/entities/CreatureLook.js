@@ -780,7 +780,7 @@ class CreatureLook {
     this._suck = 0;
     this._tipWorld = new THREE.Vector3();
 
-    // E25's hushed look: 0 (itself) .. 1 (a still pebble on the floor)
+    // Hushed by a gate: 0 (itself) .. 1 (a still pebble on the floor)
     this._hush = 0;
     this._hushTarget = 0;
     this._hushT = 0;
@@ -837,8 +837,8 @@ class CreatureLook {
   }
 
   /**
-   * E25: show it hushed (a small, still pebble of its last colour on the
-   * floor, breathing slowly, no halo, no light) or not.
+   * Show it hushed (Creature.hush: a small, still pebble of its own colour
+   * on the floor, breathing slowly, no halo, no light) or not.
    * @param {boolean} on
    * @param {boolean} [instant] - snap (a rebuild)
    */

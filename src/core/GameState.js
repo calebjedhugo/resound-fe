@@ -1,4 +1,4 @@
-import { MusicalClock } from 'resound-sound';
+import WorldClock from 'core/WorldClock';
 import { EYE_HEIGHT } from 'core/constants';
 import { START_YAW, START_PITCH } from 'core/playerView';
 
@@ -146,7 +146,7 @@ class GameState {
    * @param {number} tempo - Tempo in BPM
    */
   initMusicalClock(tempo) {
-    this.musicalClock = new MusicalClock(tempo);
+    this.musicalClock = new WorldClock(tempo);
   }
 
   updateScreenCenter() {
