@@ -72,6 +72,8 @@ AudioContexts and two instrument registries.
 - Separate Vite entry point: `editor.html` (access at `/editor.html` during dev)
 - **EditorPuzzleModel** is the central mutable data model; **UndoManager** wraps it
   (snapshot history, capped at `MAX_UNDO_STEPS` = 500, oldest dropped)
+- **A field the editor doesn't know is kept** (level, creature, gate,
+  fountain: `serialization`), so a new JSON field needs no editor change
 - Serialization handles type-specific JSON format differences (creature `data.song` vs gate root `song`)
 - The notation editor is local code on top of published `resound-notation` — see `src/editor/CLAUDE.md`
 - **The viewport draws the game's look** (`editor/viewport/GameLookLayer`,
@@ -252,6 +254,13 @@ instead of "fixing" it.
   songs start `period` = the song's length rounded up to a whole beat
   apart, back to back on the beat (`Creature.period`). A continuous singer
   still MOVES (it feels forces the whole time it sings; sim 2026-12-02)
+- **Sounding has ONE definition** (`core/sounding` `isSounding`): forces (both
+  sides), colour, chord gates and doors all read it. A creature sounds while
+  one of its own notes does, never in a rest inside its song
+- **`drone: true`** holds its one pitch without end; **`maxSpeed: 0`** = heavy
+  (no force moves it; pushes and the pole do); **`ambient: true`** sings for
+  the player alone (no gate, force, body or pole; drawn as an ECLIPSE,
+  `CreatureLook` `{ ambient }`: the shared materials' `uEclipse`)
 - **Look = ball lightning, visual only** (`entities/CreatureLook.js`, DESIGN.md
   "Creature look"): floats (mesh placed only via `placeMesh`); colour from the harmony
   it hears via `forEachSoundSource` — the forces' source model; never add a second one
@@ -269,12 +278,28 @@ instead of "fixing" it.
   every look, in every state, against them (extend its looks)
 
 ### Gates & elevation
-- **Gates are OPEN WHILE THEIR SONG LOOPS** (ruled 2026-11-25, replacing the
-  latch): open on the COMPLETED song, held while the next loop comes on
-  time (`Gate.isHeldOpen`), closed when it stops — never on the player in
-  it; walking through consumes nothing. The notation never hides. No
-  permanent `isActivated` on gates (fountains still latch). Collision/hints
-  key off `isOpen`. See DESIGN.md.
+- **A gate opens on its COMPLETED song and STAYS OPEN until the pole takes one
+  of its KEYS** (ruled 2026-12-24, replacing "open while the song
+  loops"; DESIGN.md "A gate stays open"; for every level, no opt-out). Its
+  terms, all in `entities/Gate.js` + `entities/Creature.js`:
+  - **Keys**: every creature in its ear as it opens, needed or not
+    (`_frozenBy`, by `Gate.doorKey`): FROZEN (no force moves them; pushes
+    do), singing on
+  - **Taking a key shuts the gate AT THE PRESS** (`Gate.keyTaken`); its song
+    let out again in the ear reopens it at once (`_missing`)
+  - **An open gate judges nothing**: no flash, no lockout. Never on the
+    player: a gate shut round them lets them out by its own room's side
+    (`CollisionDetector.shutGateBlocks`), never through
+  - **Its field** = its ear: a free creature drifting or pushed INTO it is
+    HUSHED at the edge (`Creature.hush`: silent, still, a dim pebble) until
+    the pole takes it; one let out inside sings on
+  - The notation never hides; fountains still latch; collision and hints key
+    off `isOpen`; `alwaysOpen` faces have no keys. A door's two faces are one
+    (`openAsPartner`)
+- **Two kinds of gate**: timed (the song, note by note, `core/phraseMatching`)
+  and `mode: 'chord'` (open once exactly its pitches have sounded, nothing
+  else in its ear, for `CHORD_SETTLE_BEATS`). `earRange` caps how far a face
+  hears. Fields: `puzzles/schema.md` "Gate fields"
 - **Gates can link across puzzles (portals)**: `link: {puzzleId, gateId}` on
   a gate makes it a door — walking into it while OPEN swaps to the linked
   puzzle (`core/PortalManager.js`; the held creatures persist). A link may target a
@@ -375,9 +400,14 @@ instead of "fixing" it.
   A linked pair is ONE door: same song, mirrored open state, and SHARED EARS
   (ruled 2026-07-11) — a sound within source-range of EITHER face corrupts
   or completes the door, with NO leak between the pair's own faces (a jam
-  beside one face jams both sides). Tempo blends near mismatched doors; ONE
-  world clock persists across crossings — a crossing swaps areas, never
-  rebuilds. See DESIGN.md "Gate links".
+  beside one face jams both sides). A crossing swaps areas, never rebuilds.
+  See DESIGN.md "Gate links".
+- **The pulse follows the player** (`PortalManager._updateTempoGradient`): the
+  area's `tempo`, or its `tempoPath` where the player stands, leaning toward
+  the area across each near door (half way AT it: `doorBlend`), at most
+  `TEMPO_SLEW` a beat. ONE clock, `core/WorldClock`: everything that JUDGES a
+  performance reads WORLD time (`core/worldTime`, beats at the entry tempo),
+  never `Date.now()`, or a moving pulse breaks a right take
 - **Floor = tiles** (2026-11-24, `core/floorTiles`, schema "Floor tiles"):
   a level with `tiles` is walkable exactly there (`ElevationGrid.fromTiles`,
   sparse, negative cells AND negative storeys = subfloors; no perimeter
@@ -425,19 +455,9 @@ instead of "fixing" it.
 - **The POC world (`poc-*`, nine portal-linked areas) was DELETED
   2026-11-25** with its generator `puzzles/gen-poc.js`; new levels replace
   it. Its history lives in DESIGN.md and git (last in 9b81962).
-- **Gates open on the COMPLETED song and stay open while it LOOPS** (ruled
-  2026-11-25) — a correct in-progress performance only FADES the shell
-  toward (bounded) transparency, never opens it; each completed loop sets
-  when the next must begin (`Gate.open(holdUntilMs)`: the take's end +
-  the song's leading rest + `LOOP_LATE_BEATS`), a take in progress holds
-  it too; a lapse closes it on the NEXT update (a stall's late song gets
-  heard first), only once nobody stands in either face; a door's faces
-  hold together (`_partner`, `PortalManager.partnerOf`, mirror via
-  `openAsPartner`); `open()` with no deadline = open until `close()`
-  (tests); crossings consume nothing; `alwaysOpen: true`
-  marks a permanently-open face (one-way doors). See DESIGN.md; don't "fix"
-  a door that ignores a correct first note, or one that closes between the
-  songs of a singer that rests (it isn't looping).
+- **A correct in-progress performance only FADES the shell**, never opens it.
+  Crossings consume nothing; `alwaysOpen: true` marks a permanently-open face
+  (one-way doors). Don't "fix" a door that ignores a correct first note
 - **Walls render BATCHED**: ALL of an area's walls draw as ONE
   `InstancedMesh` (`PuzzleLoader.buildArea`; one mesh per wall was the
   dominant frame cost — profiled 2026-07-16; walls near doors stayed
@@ -610,6 +630,8 @@ instead of "fixing" it.
   press). The dev server is cross-origin isolated so timers resolve to 5 µs
 
 ### Notation Coordinate System
+- A gate's or fountain's `{voices}` are paired onto shared, braced staves by
+  `ui/staffLayout` (display only)
 - All notation *rendering* (engraving) lives in the published `resound-notation` package — the editor here consumes it — see that repo's docs for the coordinate model
 - **When engraving looks wrong**: fix it in `resound-notation`, publish a new version, then bump this repo's dependency and `npm install`. Do **not** hand-copy `dist/` into `node_modules` (see `src/editor/CLAUDE.md`)
 
@@ -632,7 +654,9 @@ instead of "fixing" it.
 - **The pole never goes through a gate, nor is used from inside one**
   (ruled 2026-11-28, DESIGN.md): open or closed, plain or door, a gate stops
   `poleReaches` (an open plain gate still passes `lineOfSight`, the eye's);
-  standing in a gate's cell (`gateAround`) nothing is in reach. Refusals are
+  standing in a PLAIN gate's cell (`gateAround`) nothing is in reach. In a
+  DOOR's cell the pole works across its facing side only (`openDoorAround`:
+  a way out filled by creatures can always be cleared). Refusals are
   SHOWN: a gate in the way → the `'bounce'` pole action (rod jabs to the
   gate's face, sparks there, snaps back; `BOUNCE_TIMES`, `BOUNCE_REACH`); in
   a gate → sparks from the hand, the rod never shown. Both flash grey with
@@ -687,7 +711,9 @@ instead of "fixing" it.
   slot pulses red during an absorb. KeyHints: the absorb hint (R) floats
   over `AbsorbManager.target()`, the release hint (Space, small) low over
   the release spot; their puzzle lesson ids stay `record` / `playback`
-  (puzzle JSON vocabulary); `slots` is gone. `ui/ReleaseMarker` (never
+  (puzzle JSON vocabulary); `slots` is gone. The ←/→ hint over the
+  strip (two slots filled) is no puzzle's lesson: it retires on the first
+  press that moves the cursor (`Tape`). `ui/ReleaseMarker` (never
   retires): a body-sized floor ring at `releaseSpot` while the cursor slot
   holds one — creature colour + dot = good, dim red = not, a red flare on a
   refused Space (`flashSlot('silent', { releaseRefused: true })`)
@@ -783,4 +809,4 @@ instead of "fixing" it.
 
 ---
 
-*Last Updated: 2026-11-29 — puzzles moved from `public/puzzles/` into SQLite (`data/puzzles.db`, `server/`, `scripts/puzzles.mjs`), backed up to the Pi on every change; the editor's git panel replaced by History + a backup warning; production puzzles published as networks (`deploy/publish.sh`, `deploy/pi/publish.py`), the code deploy ships none; 2026-11-28 — chain pushes (`CreaturePush.pushAhead`); no creature moves into any gate by any means (`CollisionDetector.enteringGate`); earlier the same day — the player pushes creatures, never into an open gate (`core/CreaturePush`, `Creature.push`); 2026-11-23 — the Resound Dev Dock app and ONE shared dev server on 5182 (`scripts/dev-server.sh`, `scripts/dev-app/`); dev builds switch editor ⇄ game from their menus; earlier the same day — the editor's Play runs in the editor's own tab: the camera glides down to the player's eye while the game loads in a same-origin iframe, cross-fades to it, and glides back on Back to Editor (`editor/play/PlayPreview`; the separate game tab, its named-tab reuse and the same-tab undo-history stash are gone); earlier the same day — the editor draws the game's look (GameLookLayer; V toggles the schematic), previewed songs light their creature, Play opens the level in the game (Back to Editor in its pause menu), and the editor plays from a controller (`editor/input/EditorGamepad`); earlier the same day — the designer's pole rulings: the cleanser renamed the WAYSTONE (`cleanser` still loads); R absorbs only a creature in front (40°) and in sight (`core/poleReach`), the reach mark/hint/R on one rule; the world remembers every area's state across pruning (`core/WorldMemory`, was CreatureRegistry); a released creature sings its first note on the press's beat, which replaces clapping (ClapManager, ClapVisual, the C hint, `clapDisplacement` removed); earlier the same day — the pole: R absorbs a creature into the tape, Space releases it (`core/AbsorbManager`, `entities/PoleLook`, the body shader's suck deformation, `core/CreatureRegistry`); recording, tape playback and the waystone's tape wipe retired; earlier the same day — an open door's outline is a soft seam in its view panels (blur + fade into the world, main view only, gone before the emerging side shows), no open shell; the waystone gate's seam leans gold; 2026-11-22 — key hints follow the device in hand (controller glyphs by family: PlayStation, Xbox, Switch, generic; `core/InputDevice`, `core/inputGlyphs`); sound on/off (pause menu entry, P, Share; `core/Sound`, resound-sound's master gain, time runs on); environment look APPROVED; entities in it (`entities/EntityLook`: dark-glass gates with charging electric edges, rippling open gates/doors with the view untouched, slate ramps with chevrons, pale/gold waystone rings), the storm answering a gate being solved in the harmony's colour, no floor grid; earlier the same day — environment look DRAFT (storm-night sky, walls, floor, creature light; `entities/EnvironmentLook`), every wall in one instanced batch with per-instance door-pass hiding, one merged floor mesh per area, staff ink on a pale halo; menus played by keyboard arrows/Enter and the controller (d-pad/left stick, Cross, Circle; `ui/Menu`), world actions only in play; Esc wakes the start gate only into sound; 2026-10-18 — game controller support (`core/Gamepad`: analog sticks, buttons as synthetic keys, a start gate that only wakes into sound); a door's faces all written in its opening frame; door targets at twice their panel's pixels (four times across, eight up at 32-64 px, where a staff's lines are a pixel tall; straight-on warm-ups at half), neighbours handed to the GPU in idle time; each creature's next song built ahead (onset frames build no audio nodes); 2026-10-17 — area-build perf: idle-time neighbor builds, shared staff engravings, per-world puzzle cache, start gate up before loading; survive a 0x0 boot (hidden pane): finite view, resize refit, GameLoop outlives a throwing frame; creature colour reworked from the Messiaen sources (reflections by triad, complementary flicker, register lightness)*
+*Last Updated: 2026-12-25 — gates stay open until a key is taken (hush, chord gates, `earRange`), the pulse follows the player (`WorldClock`), drones, heavy and ambient creatures, shared staves, the editor keeps unknown fields; 2026-11-29 — puzzles moved from `public/puzzles/` into SQLite (`data/puzzles.db`, `server/`, `scripts/puzzles.mjs`), backed up to the Pi on every change; the editor's git panel replaced by History + a backup warning; production puzzles published as networks (`deploy/publish.sh`, `deploy/pi/publish.py`), the code deploy ships none; 2026-11-28 — chain pushes (`CreaturePush.pushAhead`); no creature moves into any gate by any means (`CollisionDetector.enteringGate`); earlier the same day — the player pushes creatures, never into an open gate (`core/CreaturePush`, `Creature.push`); 2026-11-23 — the Resound Dev Dock app and ONE shared dev server on 5182 (`scripts/dev-server.sh`, `scripts/dev-app/`); dev builds switch editor ⇄ game from their menus; earlier the same day — the editor's Play runs in the editor's own tab: the camera glides down to the player's eye while the game loads in a same-origin iframe, cross-fades to it, and glides back on Back to Editor (`editor/play/PlayPreview`; the separate game tab, its named-tab reuse and the same-tab undo-history stash are gone); earlier the same day — the editor draws the game's look (GameLookLayer; V toggles the schematic), previewed songs light their creature, Play opens the level in the game (Back to Editor in its pause menu), and the editor plays from a controller (`editor/input/EditorGamepad`); earlier the same day — the designer's pole rulings: the cleanser renamed the WAYSTONE (`cleanser` still loads); R absorbs only a creature in front (40°) and in sight (`core/poleReach`), the reach mark/hint/R on one rule; the world remembers every area's state across pruning (`core/WorldMemory`, was CreatureRegistry); a released creature sings its first note on the press's beat, which replaces clapping (ClapManager, ClapVisual, the C hint, `clapDisplacement` removed); earlier the same day — the pole: R absorbs a creature into the tape, Space releases it (`core/AbsorbManager`, `entities/PoleLook`, the body shader's suck deformation, `core/CreatureRegistry`); recording, tape playback and the waystone's tape wipe retired; earlier the same day — an open door's outline is a soft seam in its view panels (blur + fade into the world, main view only, gone before the emerging side shows), no open shell; the waystone gate's seam leans gold; 2026-11-22 — key hints follow the device in hand (controller glyphs by family: PlayStation, Xbox, Switch, generic; `core/InputDevice`, `core/inputGlyphs`); sound on/off (pause menu entry, P, Share; `core/Sound`, resound-sound's master gain, time runs on); environment look APPROVED; entities in it (`entities/EntityLook`: dark-glass gates with charging electric edges, rippling open gates/doors with the view untouched, slate ramps with chevrons, pale/gold waystone rings), the storm answering a gate being solved in the harmony's colour, no floor grid; earlier the same day — environment look DRAFT (storm-night sky, walls, floor, creature light; `entities/EnvironmentLook`), every wall in one instanced batch with per-instance door-pass hiding, one merged floor mesh per area, staff ink on a pale halo; menus played by keyboard arrows/Enter and the controller (d-pad/left stick, Cross, Circle; `ui/Menu`), world actions only in play; Esc wakes the start gate only into sound; 2026-10-18 — game controller support (`core/Gamepad`: analog sticks, buttons as synthetic keys, a start gate that only wakes into sound); a door's faces all written in its opening frame; door targets at twice their panel's pixels (four times across, eight up at 32-64 px, where a staff's lines are a pixel tall; straight-on warm-ups at half), neighbours handed to the GPU in idle time; each creature's next song built ahead (onset frames build no audio nodes); 2026-10-17 — area-build perf: idle-time neighbor builds, shared staff engravings, per-world puzzle cache, start gate up before loading; survive a 0x0 boot (hidden pane): finite view, resize refit, GameLoop outlives a throwing frame; creature colour reworked from the Messiaen sources (reflections by triad, complementary flicker, register lightness)*

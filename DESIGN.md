@@ -137,6 +137,9 @@ automated playtesters can observe them.)
       0.16 s, accelerating), sparks fly off the face back toward the
       player, and it snaps back (`rebound` 0.3 s) with its tip flaring gold.
       It is a pole action (R/Space during it are ignored).
+    - **From a DOOR's cell the pole works across the door's own room side**
+      (2026-12), so a way out filled by creatures can always be cleared, a
+      full strip growing for it. In a plain gate's cell it still refuses:
     - **In a gate: sparks from the hand, no rod.** R or Space: a small
       burst just inside the lower right of the view, where the pole leaves
       the hand; the rod never shows.
@@ -350,65 +353,64 @@ automated playtesters can observe them.)
   one note or one chord (poc-jam's B5 jammer, poc-pull's C5) ended as late
   as it started and still drifted ~10 ms a loop (0.47 beat late by beat
   811); now its note is cut short instead.
-- **A gate is OPEN WHILE ITS SONG LOOPS** (ruled 2026-11-25, replacing the
-  2026-07-10 latch: "the door opens at the completion of the first loop and
-  stays open so long as the loop continues" — the puzzles play the door's
-  exact melody in a loop, and a door held by a loop makes a creature a
-  weight on a pressure plate, not a one-use key). The full rule:
-  - **Open**: only when the whole song lands (`phraseMatching` returns
-    `true` — since the 2026-07-11 matching ruling, that is the INSTANT the
-    song's final note completes; no trailing-silence beat, so the old
-    briefly-invisible-but-solid moment is gone). A valid in-progress
-    performance never opens a gate — instead the closed shell **FADES from
-    opaque to FULLY transparent in step with the song's own progress**
-    (designer's calls, 2026-07-10: transparency is the game's vocabulary
-    for "open", so the fade literally previews the state being earned; and
-    the fade rate follows the song's length, reaching full transparency as
-    the song ends). A wrong note snaps it back to solid with the red
-    flash. For LINKED doors, the portal views render DURING the fade
-    (designer's call, 2026-07-11): the destination materializes through
-    the dissolving shell — the fade previews the real other side, not the
-    dead space behind the gate box. This kills the prefix exploit for
-    multi-note doors and unifies single- and multi-note behavior.
-  - **Stays open while the loop goes on** (`Gate.isHeldOpen`): the next
-    loop begins where the last ended (its first note due at the completed
-    take's end, after the song's own leading rest if it has one, within
-    `Gate.LOOP_LATE_BEATS` 0.25) and every note so far is right (a
-    correct take in progress). Walking through consumes nothing.
-  - **Closes when the loop stops**: a loop that doesn't come on time, a
-    wrong note (it also locks out, as ever), a singer carried off by the
-    pole or out of range — all break it the same way, no rule of their
-    own. A singer whose interval is longer than its song isn't looping:
-    the door opens on each song and closes in the gap. A lapse must still
-    be there on the gate's next update (a stalled frame lets the singer
-    catch up first; its late song is heard where it was drawn back to —
-    resound-sound stamps an overdue note where it was written to start).
-  - **Never on the player**: a stopped loop closes the door only once nobody
-    stands in either face (body clear of the cell).
-  - **A door is one door**: either face's loop holds both faces (a
-    one-way pair, with an alwaysOpen face, is two independent faces).
-  - **Opened outright** (`open()` with no deadline: tests, scripted opens)
-    stays open until `close()`; a wrong note doesn't close it.
-  - **Across an area prune** a gate rebuilt open holds two of its song's
-    spans (`Gate.REBUILT_GRACE_LOOPS`) for its loop, still going on (the
-    world kept its singers' phase), to be heard whole again.
-  - **An open gate has NO shell at all — no green tint** (ruled 2026-07-11,
-    round 4): transparency is the game's vocabulary for "open", for linked
-    doors and plain gates alike, so `isOpen` drives collision + full
-    transparency. The red mismatch flash still lands on the CLOSED look.
-    (2026-11-22, designer request: an open gate glows "in motion, like a
-    rippling portal" — doors only (a plain gate stays an empty opening),
-    only around the portal's silhouette from the eye, in the main view,
-    the way through completely clear; 2026-11-23 that glow became a soft
-    seam where the door's view and the world blend. See "Entity look".)
-  - The notation **stays displayed forever**; there is still no permanent
-    `isActivated` on gates.
-    Fountains are unchanged (latch on the exact full match).
-  - **Puzzle leverage**: which doors to hold with the few creatures you
-    have, which to give up, and that taking a door's singer back closes
-    it (to carry it through, leave another behind to hold the door).
-    (The 2026-07-10 latch traded these away for "open a door, then do
-    something else"; the 2026-11-25 ruling takes them back.)
+- **A gate stays OPEN UNTIL ONE OF ITS KEYS IS TAKEN** (ruled 2026-12-24 —
+  the designer: "A creature can never come through a door it is being used to
+  open"; "Yes, all gates". It replaces "open while its song loops", 2026-11-25,
+  and holds for every level, old ones too). The full rule:
+  - **Open**: only when the whole song lands, the INSTANT its final note
+    completes. A valid in-progress performance never opens a gate — the closed
+    shell **FADES from opaque to FULLY transparent in step with the song's own
+    progress** (2026-07-10: transparency is the game's vocabulary for "open",
+    so the fade previews the state being earned). A wrong note snaps it back
+    to solid with the red flash. For LINKED doors the portal views render
+    DURING the fade (2026-07-11).
+  - **Stays open**: nothing sung, or no longer sung, closes it. An open gate
+    judges nothing: no red, no lockout. Walking through consumes nothing.
+  - **Its keys are frozen**: every creature in its ear as it opens, needed or
+    not, sings on where it stands and no harmony moves it (the rule a player
+    can see: it was here, and it froze). The player can still push them. A
+    key pushed out of the gate's ear is a key until it is taken.
+  - **Taking a key shuts the gate, at the press of R** (not when the pole
+    arrives: the player could step through meanwhile), from either side of a
+    door, its far area loaded or not. The gate lights its edges once in the
+    taken voice's colour; no red. A creature that opened two gates shuts both.
+    Taken late in a song a timed gate is hearing, its notes there count for
+    nothing (else the gate would open on a voice already in the pole).
+  - **Put it back and it opens again**, at once, on any beat, whatever else
+    sounds there: the gate remembers the SONG of each key taken, and any
+    singer of that song let out in its ear will do. So every take can be
+    undone from where the player stands (never a soft-lock). It also opens
+    afresh, like any shut gate.
+  - **A gate shut on the player's own body** never lets them through: from its
+    edge they can only go back; inside a door's cell they leave by its own
+    room's side, where the pole works too.
+  - **Its field: no stranger wanders in singing.** A free creature that drifts
+    or is pushed INTO an open gate's ear stops at the edge, HUSHED: silent,
+    still, a small dim pebble in its own colour, until the pole takes it (let
+    out again it sings). The gate answers by lighting its edges in that
+    colour. One LET OUT inside sings on and drifts as ever. The far side of a door hushes nothing on this side.
+  - **A door is one door**: both faces open and shut together (a one-way pair,
+    with an alwaysOpen face, is two independent faces).
+  - **The world remembers it** across an area prune: open gates, keys, hushed
+    creatures, and the songs a shut one is waiting for.
+  - **An open gate has NO shell at all — no green tint** (ruled 2026-07-11):
+    `isOpen` drives collision + full transparency. (An open door's soft seam:
+    "Entity look".) The notation **stays displayed forever**. Fountains are
+    unchanged (latch on the exact full match).
+  - **Puzzle leverage**: a voice left at a gate is spent there. Which gate to
+    give up to carry its voice on; never a voice through its own door.
+- **Chord gates** (`mode: "chord"`, 2026-12): open once exactly the staff's
+  pitches have sounded together in its ear for one beat, from any creatures,
+  rhythm ignored. One foreign pitch holds it shut: a wrong voice flashes it
+  once as it comes into earshot, not at every note it sings.
+- **A gate may hear only near itself** (`earRange`, 2026-12). It caps that face
+  alone; the other face of a door hears its own side by its own rule. A door
+  hears the area across it only through its own pair, never a second time
+  round by another door.
+- **Drones, heavy and ambient creatures** (2026-12): a drone holds one pitch
+  without end; a heavy one (`maxSpeed: 0`) is moved by no harmony, only by the
+  player's push and the pole; an ambient voice is scenery: the player hears
+  it, nothing else in the world does, and the pole can't take it.
 
 - **(SUPERSEDED 2026-11-23 by "The inventory holds CREATURES" above: the
   strip, its cursor and → growth stand; R records, Space performs the tape
@@ -534,7 +536,8 @@ automated playtesters can observe them.)
     nor carry the player past a creature that stayed put.
 - **Harmony forces act on a SINGING listener, gated by ITS OWN range**
   (documented 2026-07-10 — earlier docs had this backwards): a creature is
-  pushed/pulled only WHILE it sings and another note sounds within the
+  pushed/pulled only WHILE one of its own notes sounds (never in a rest
+  inside its song, 2026-12) and another note sounds within the
   creature's own `audibleRange` (unlike gate/recording audibility, which
   carries by the SOURCE's range). Creature-to-creature forces exist and are
   the basis of the dance diorama; equal-and-opposite simultaneous sources
@@ -1167,11 +1170,15 @@ rulings, in the designer's words where it matters:
   exited the "wrong" way is never trapped). Implemented as listener-aware
   seam routing (`PortalManager._routeThroughDoor`) plus a partner-ear
   minimum in `Gate.onNoteCaptured` for same-area pairs.
-- **Tempo gradient (ruled 2026-07-07):** the single world clock runs at the
-  ACTIVE area's tempo but blends toward a mismatched neighbor's tempo as the
-  player nears its door (reaching the midpoint AT the doorway, symmetric on
-  both sides), so tempo is continuous through a crossing. Beat position is
-  never reset by a crossing.
+- **The pulse follows the player (ruled 2026-07-07; reworked 2026-12):** the
+  single world clock runs at the ACTIVE area's tempo (or, with a `tempoPath`,
+  at the tempo of the place the player stands) and leans toward the area
+  across each door as the player nears it, half way AT the doorway, the same
+  from both sides: a crossing changes nothing. It glides, a tenth a beat at
+  most; a world starts at its own pulse. Beat position is never reset. A
+  performance is judged in beats, so a right one stays right while the pulse
+  moves, and gates hearing a song the moving pulse stretches don't call it
+  wrong.
 - **Crossing preserves the neighbor's state.** What you saw through the door
   is exactly what you walk into — crossing swaps areas, never rebuilds them.
   Areas beyond link-depth 1 unload — and since 2026-11-23 come back as they
@@ -1180,8 +1187,8 @@ rulings, in the designer's words where it matters:
   the target file; clearing/renaming/deleting keeps the partner in sync
   (`editor/io/portalLinks.js`). Never hand-author a one-way link. The world
   graph is DERIVED by scanning puzzle files — there is no world.json.
-- **Linked gates follow the same loop rule as any gate** (complete the
-  song → opens → stays open while it loops, the two faces as one door);
+- **Linked gates follow the same rule as any gate** (complete the song →
+  opens → stays open until a key is taken, the two faces as one door);
   the link only changes what's on the other side. Your recordings come with
   you — areas are one world, so "gate songs as keys you carry" works
   across seams.
@@ -1254,9 +1261,9 @@ rulings, in the designer's words where it matters:
   emits it per gate from wall adjacency (a vertical-wall door like The
   Star's east entry gets an x-axis facing; free-standing gates default to
   north).
-- **A door never closes on its occupant — body included, and a closed box
-  is OPEN FROM WITHIN (round-4 fix, 2026-07-11).** A door never closes
-  around a body (a stopped loop waits until it is clear) — but a ONE-WAY crossing (through an
+- **A closed box is OPEN FROM WITHIN (round-4 fix, 2026-07-11).** (Shut by the
+  player's own take: by its own room's side only, "A gate stays OPEN" above.)
+  A ONE-WAY crossing (through an
   alwaysOpen face) legally lands the player INSIDE the CLOSED partner
   face, and a box solid to its own occupant wedged them forever (Caleb got
   stuck in the warm-up door). A closed gate therefore never blocks the
