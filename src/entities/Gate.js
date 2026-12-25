@@ -1055,7 +1055,7 @@ class Gate extends Entity {
     const hex = colour ?? 0xffffff;
     // Display values: the gate's shader is unlit, with no output encode
     // eslint-disable-next-line no-bitwise
-    u.uHushCol.value.set((hex >> 16) & 255, (hex >> 8) & 255, hex & 255).divideScalar(255);
+    u.uHushCol.value.set((hex >> 16) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
     this._hushFlash = 1;
     u.uHush.value = 1;
     this._paintShell(true, this.isOpen ? 0 : u.uOpacity.value);
