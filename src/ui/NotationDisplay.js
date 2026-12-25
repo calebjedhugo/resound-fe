@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { NotationRenderer } from 'resound-notation/NotationRenderer';
 import noteBeats from 'core/noteBeats';
+import layOutStaves from 'ui/staffLayout';
 
 // Engraved staves, SHARED: every display of the same staff (same song, same
 // render parameters) shows ONE texture. Engraving is the bulk of building an
@@ -93,7 +94,7 @@ function hasDom() {
 function renderInput({ song, timeSignature, keySignature }) {
   const meta = { timeSignature, keySignature };
   if (song && !Array.isArray(song) && Array.isArray(song.voices)) {
-    return { ...meta, ...song };
+    return { ...meta, ...layOutStaves(song) }; // two voices to a staff (ui/staffLayout)
   }
   // Flat array: single voice, clef inferred by the renderer from the notes.
   return { ...meta, voices: [{ id: 'v0', notes: song }] };
