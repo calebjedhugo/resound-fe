@@ -1,9 +1,8 @@
 /**
- * Round 25 (blind test 15): three E25 rules stated exactly. A door face
- * opened by its partner's mirror freezes nothing more; a hush STOPS the
- * creature's song (no later note reaches any gate); a face hushes only
- * creatures of its own area; and the hush flash shows the creature's own
- * colour (messiaenColour's `main` is a number). Each fails with E25R24=1.
+ * What an open gate does to creatures: the keys of a door are decided once,
+ * by the face that opened; a hush STOPS the creature's song (no later note
+ * reaches any gate); a face hushes only creatures of its own area; and the
+ * gate answers a hush in the creature's own colour.
  */
 import gameState from 'core/GameState';
 import PortalManager from 'core/PortalManager';
@@ -41,7 +40,7 @@ async function runBeats(beats) {
 function enterRoom() {
   PortalManager.enterWorld(
     PuzzleLoader.validate({
-      id: 'solved-room-r25',
+      id: 'hush-room',
       name: 'Solved room',
       difficulty: 1,
       gridSize: 12,
@@ -71,7 +70,7 @@ async function enterDoor() {
   return { doorA, doorB, areaB };
 }
 
-describe('E25, round 25: the rules blind test 15 had to guess', () => {
+describe("An open gate's keys and the hush", () => {
   afterEach(() => {
     PortalManager.reset();
     delete global.fetch;
@@ -81,7 +80,7 @@ describe('E25, round 25: the rules blind test 15 had to guess', () => {
     const { doorA, doorB, areaB } = await enterDoor();
     const resident = areaB.entities.find((e) => e.type === 'creature'); // in B, beside door-b
     doorA.open(); // the door opens here (its ear covers both faces' areas)
-    expect(resident._frozenBy && resident._frozenBy.has(doorA.e25Key())).toBe(true);
+    expect(resident._frozenBy && resident._frozenBy.has(doorA.doorKey())).toBe(true);
     // a creature put down in B in the same frame, before the mirror opens door-b
     const late = new resident.constructor(
       { x: 5 * WORLD_SCALE, y: 0, z: 5.5 * WORLD_SCALE },
@@ -136,10 +135,10 @@ describe('E25, round 25: the rules blind test 15 had to guess', () => {
     mover.position.z = 3.5 * WORLD_SCALE; // 4.5 units from door-a
     const flashB = jest.spyOn(doorB, 'flashHush');
     const flashA = jest.spyOn(doorA, 'flashHush');
-    doorB._e25Watch(); // the face in the OTHER area looks first
+    doorB._watchField(); // the face in the OTHER area looks first
     expect(mover.hushed).toBeFalsy();
     expect(flashB).not.toHaveBeenCalled();
-    doorA._e25Watch(); // its own area's face
+    doorA._watchField(); // its own area's face
     expect(mover.hushed).toBe(true);
     expect(flashA).toHaveBeenCalledTimes(1);
   });

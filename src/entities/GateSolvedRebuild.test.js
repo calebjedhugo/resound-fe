@@ -1,15 +1,13 @@
 /**
- * Round 22's E25 faults (CONTEXT-WORLD.md section 10):
- *  10.2 an area rebuilt from WorldMemory keeps its open gates' keys singing: a door's freeze key
- *       is the pair's canonical id from the level data (not from whether the far face is
- *       loaded), and a gate's first watch after it is built only learns what is already in its
- *       ear (a creature another gate marked seen that frame is not a newcomer);
- *  10.3 a hushed creature's reach is derived every frame like any creature's: one hushed out of
- *       reach can be taken once the player stands by it, one hushed in reach is not takeable from
- *       anywhere else (another area included). Without it a creature hushed out of reach could
- *       never be taken: a soft-lock.
- *  row 1 (section 7.1's table): a chord gate rebuilt CLOSED settles before it opens, however whole
- *       its chord is on its first frame; one rebuilt open stays open on that frame.
+ * A solved gate across an area's prune and rebuild (core/WorldMemory):
+ *  - its keys stay its keys, singing: a door's key id comes from the level
+ *    data (not from whether the far face is loaded), and a gate's first look
+ *    after it is built only learns who is already in its ear;
+ *  - a hushed creature's reach is derived every frame like any creature's:
+ *    one hushed out of reach can be taken once the player stands by it (else
+ *    a soft-lock), one hushed in reach is not takeable from elsewhere;
+ *  - a chord gate rebuilt CLOSED settles before it opens, however whole its
+ *    chord is on its first frame; one rebuilt open is open on that frame.
  */
 import gameState from 'core/GameState';
 import PortalManager from 'core/PortalManager';
@@ -135,12 +133,12 @@ describe('10.2: an area rebuilt with an open door keeps its keys singing', () =>
   it('a door key is the pair canonical id, whether or not the far face is loaded', async () => {
     PortalManager.enterWorld(PuzzleLoader.validate(JSON.parse(JSON.stringify(ROOM_A))));
     const h = gateOf(PortalManager.getArea('rebuild-room-a'), 'h');
-    const alone = h.e25Key();
+    const alone = h.doorKey();
     await jest.runAllTimersAsync(); // the partner loads
     expect(PortalManager.getArea('aaa-rebuild-partner')).toBeTruthy();
-    expect(h.e25Key()).toBe(alone);
+    expect(h.doorKey()).toBe(alone);
     expect(alone).toBe('aaa-rebuild-partner:h');
-    expect(gateOf(PortalManager.getArea('aaa-rebuild-partner'), 'h').e25Key()).toBe(alone);
+    expect(gateOf(PortalManager.getArea('aaa-rebuild-partner'), 'h').doorKey()).toBe(alone);
   });
 
   it('pruned and rebuilt, the keys of W and of the door are not hushed', async () => {

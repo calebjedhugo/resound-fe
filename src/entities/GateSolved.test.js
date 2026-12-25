@@ -1,5 +1,5 @@
 /**
- * A solved gate stays open (E25; round 21's rulings): an open gate judges
+ * A solved gate stays open (DESIGN.md "Solved gates"): an open gate judges
  * nothing (a wrong note beside it shows nothing), a creature let out inside
  * its field sings and is never hushed for moving there, a creature that
  * ENTERS the field falls silent, and the hush reads only the gates of the
@@ -65,7 +65,7 @@ function installFetchMock(puzzles) {
   });
 }
 
-describe('A solved gate stays open (E25)', () => {
+describe('A solved gate stays open', () => {
   afterEach(() => {
     PortalManager.reset();
     delete global.fetch;
@@ -142,12 +142,13 @@ describe('A solved gate stays open (E25)', () => {
     mover.push(0, -1);
     await frame();
     expect(mover.hushed).toBeFalsy();
+    const flash = jest.spyOn(doorA, 'flashHush');
     // 5 -> 3 units: into door-a's field (its own area's face of the door): hushed by the door
     mover.push(0, -2);
     expect(mover.hushed).toBe(true);
-    expect(mover.hushedBy).toBe(doorA.e25Key());
+    expect(flash).toHaveBeenCalledTimes(1);
   });
-  it('round 23: a creature placed where TWO open gates hear it is hushed by neither (hush only on entry)', async () => {
+  it('a creature placed where TWO open gates hear it is hushed by neither (hush only on entry)', async () => {
     PortalManager.enterWorld(
       PuzzleLoader.validate({
         id: 'two-gates',
@@ -196,7 +197,7 @@ describe('A solved gate stays open (E25)', () => {
     expect(outside.hushed).toBe(true);
   });
 
-  it('round 24: a release is not a drift: one let out just outside an open field that drifts in during its first song is never hushed; a later entry is', async () => {
+  it('a release is not a drift: one let out just outside an open field that drifts in during its first song is never hushed; a later entry is', async () => {
     const gate = enterRoom(); // gate at world (15, 9); a creature's field: its range, 15
     gate.open();
     await frame();

@@ -1,6 +1,6 @@
 /**
- * E14 (round 25): an AMBIENT voice sings for the player only. No gate hears
- * it by any path (timed or chord, the E25 freeze and watch, E19's settle), it
+ * An AMBIENT voice sings for the player only. No gate hears
+ * it by any path (timed or chord, its keys, its field, its wakes), it
  * is no force source and feels none, the pole cannot take it, it is no body;
  * with `ambientAfter` it is hidden and silent until that gate first opens
  * (remembered by the world, even for a gate in an area not loaded), then
@@ -57,7 +57,7 @@ function enter(entities, playerStart = { x: 10, y: 0, z: 10 }) {
 const creatures = () => ctx.getCreatures();
 const gate = (id) => ctx.getGates().find((g) => g.gateId === id);
 
-describe('E14 ambient voices (round 25)', () => {
+describe('Ambient voices', () => {
   afterEach(() => {
     PortalManager.reset();
   });

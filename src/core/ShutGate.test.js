@@ -1,5 +1,5 @@
 /**
- * A gate that shuts ON the player (blind test 20): R from the gate's edge, the
+ * A gate that shuts ON the player: R from the gate's edge, the
  * body touching its box and the centre still outside, closes it at the press;
  * they must never walk on through it with the key, and always get back out.
  * The rule: CollisionDetector.shutGateBlocks.

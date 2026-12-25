@@ -1,9 +1,9 @@
 /**
- * E24 (round 25): the pulse through a door is CONTINUOUS. The blend is half
+ * The pulse through a door is CONTINUOUS. The blend is half
  * way at the door cell's centre plane, mirrored through it, so the point a
  * crossing leaves and the point it arrives at read the same pulse; every door
  * adds its pull (no "strongest door" switch); and a world starts at the pulse
- * of its spawn (a deep link does not glide in). BLEND=r24 is round 24's rule.
+ * of its spawn (a deep link does not glide in).
  */
 import gameState from 'core/GameState';
 import PortalManager, { doorBlend, tempoAt } from 'core/PortalManager';
@@ -11,8 +11,6 @@ import PuzzleLoader from 'core/PuzzleLoader';
 import { WORLD_SCALE } from 'core/constants';
 import { portalMapping } from 'core/portalMath';
 import portalLiveB from '../__tests__/fixtures/puzzles/portal-live-b.json';
-
-const R24 = process.env.BLEND === 'r24';
 
 function installFetchMock(puzzles) {
   global.fetch = jest.fn((url) => {
@@ -27,7 +25,7 @@ function installFetchMock(puzzles) {
   });
 }
 
-describe('E24 round 25: a continuous pulse through doors', () => {
+describe('A continuous pulse through doors', () => {
   afterEach(() => {
     PortalManager.reset();
     delete global.fetch;
@@ -128,15 +126,11 @@ describe('E24 round 25: a continuous pulse through doors', () => {
     expect(tempoAt(gameState.activeArea, gameState.player.position)).toBeCloseTo(60, 6);
     clock.update(1 / 60);
     PortalManager.updateAreas(1 / 60);
-    if (R24) {
-      expect(clock.tempo).toBeGreaterThan(100); // round 24: it glides down from the level's 120
-    } else {
-      expect(clock.tempo).toBeCloseTo(60, 6);
-      expect((PortalManager.pulseWakes || 0) - wakes0).toBe(0);
-    }
+    expect(clock.tempo).toBeCloseTo(60, 6);
+    expect((PortalManager.pulseWakes || 0) - wakes0).toBe(0);
   });
 
-  it('E19 round 27: the first pulse is set BEFORE the areas update (no first song laid out at the level tempo)', () => {
+  it('the first pulse is set BEFORE the areas update (no first song laid out at the level tempo)', () => {
     PortalManager.enterWorld(
       PuzzleLoader.validate({
         id: 'deep-link-order',
@@ -165,11 +159,7 @@ describe('E24 round 25: a continuous pulse through doors', () => {
     clock.update(1 / 60);
     PortalManager.updateAreas(1 / 60);
     PortalManager.updateAreas(1 / 60);
-    if (R24) {
-      expect(seen[0]).toBeCloseTo(120, 6); // round 24's rule glides; no first-frame set
-    } else {
-      expect(seen[0]).toBeCloseTo(60, 6);
-      expect(seen[1]).toBeCloseTo(60, 6);
-    }
+    expect(seen[0]).toBeCloseTo(60, 6);
+    expect(seen[1]).toBeCloseTo(60, 6);
   });
 });

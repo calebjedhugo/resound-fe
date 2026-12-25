@@ -274,7 +274,7 @@ describe('Every look gameplay can show is compiled behind the start gate', () =>
     expect(coldPrograms(gameState.activeArea.group)).toEqual([]);
   });
 
-  it('a hushed creature, and one hushed under the pole (E25, round 23)', () => {
+  it('a hushed creature, and one hushed under the pole', () => {
     const look = new CreatureLook(1);
     look.setHushed(true, true);
     look.update(0.016, false);
@@ -283,10 +283,10 @@ describe('Every look gameplay can show is compiled behind the start gate', () =>
     expect(coldPrograms(look.object)).toEqual([]);
   });
 
-  it('an open gate showing its edges in the colour of a creature it hushed (round 24)', () => {
+  it('an open gate showing its edges in the colour of a creature it hushed', () => {
     const gate = new Gate({ x: 0, y: 0, z: 0 }, staffSong('E3'));
     gate.open();
-    gate.flashHush('#3366ff');
+    gate.flashHush(0x3366ff);
     expect(gate.mesh.material.visible).toBe(true);
     expect(coldPrograms(gate.mesh)).toEqual([]);
     gate.dispose();

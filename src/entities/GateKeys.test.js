@@ -1,5 +1,5 @@
 /**
- * The key rule (E25, round 28; Caleb, 2026-12-24): a creature never comes
+ * The key rule (ruled 2026-12-24): a creature never comes
  * through a gate it is being used to open. Taking a creature that opened a
  * gate closes that gate at the press; putting back what was taken opens it.
  */
@@ -84,7 +84,7 @@ async function takeAt(creature, dx = 0, dz = 1) {
   await press(() => AbsorbManager.absorb());
 }
 
-describe('Taking a key closes its gate (E25, round 28)', () => {
+describe('Taking a key closes its gate', () => {
   afterEach(() => {
     PortalManager.reset();
     delete global.fetch;
@@ -101,7 +101,7 @@ describe('Taking a key closes its gate (E25, round 28)', () => {
     await runMs(3000);
     expect(gate.isOpen).toBe(false);
     expect(flash).not.toHaveBeenCalled();
-    expect(voice('G3')._frozenBy.has(gate.e25Key())).toBe(true);
+    expect(voice('G3')._frozenBy.has(gate.doorKey())).toBe(true);
   });
 
   it('put back, it opens again, whatever else has come to sing there', async () => {
@@ -270,7 +270,7 @@ describe('Taking a key closes its gate (E25, round 28)', () => {
   });
 });
 
-describe('A timed gate and a key taken LATE in its song (E25, blind test 19)', () => {
+describe('A timed gate and a key taken LATE in its song (it judges notes already heard)', () => {
   // the gate judges notes already heard, at their written length: taking the singer in the last note must still count
   const half = (pitch) => ({ pitch, length: '1/2' });
   const timed = (song, more = {}) => ({
@@ -508,7 +508,7 @@ describe('The key rule at a door (both faces are one door)', () => {
     expect([face('keys-a').isOpen, face('keys-b').isOpen]).toEqual([true, true]);
   });
 
-  it('taken from the door cell itself (E27): it closes round the player, who can step out only on this side', async () => {
+  it('taken from the door cell itself: it closes round the player, who can step out only on this side', async () => {
     gameState.player.position.x = 5 * WORLD_SCALE;
     gameState.player.position.z = 2 * WORLD_SCALE;
     await runMs(300); // in keys-b now, standing in its face's cell

@@ -554,7 +554,7 @@ describe('The pole never goes through a gate, nor is used from inside one', () =
       expect(frames[0].sparks).toBe('hand');
     });
 
-    // E27 (round 24): the door the player arrives in. Its facing (south) is its own room's side:
+    // The door the player arrives in. Its facing (south) is its own room's side:
     // from its cell the pole takes across that side, so an arrival whose way out is filled by
     // creatures can always be cleared; Space is still refused there
     const arriveInB = async () => {

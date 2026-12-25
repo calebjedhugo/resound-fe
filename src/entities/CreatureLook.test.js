@@ -1,7 +1,8 @@
 /**
- * E25's hushed look (round 23 spec, round 24 colour): a hushed creature is a small, still pebble on
- * the floor in its OWN colour (its song's pitches alone), with no halo and no light, breathing
- * slowly; and the open gate that hushed it shows its edges once in that colour.
+ * The hushed look: a hushed creature is a small, still pebble on the floor in
+ * its OWN colour (its song's pitches alone), with no halo and no light,
+ * breathing slowly; and the open gate that hushed it shows its edges once in
+ * that colour.
  */
 import gameState from 'core/GameState';
 import PortalManager from 'core/PortalManager';
@@ -17,7 +18,7 @@ const run = (look, seconds, sounding = false) => {
   for (let t = 0; t < seconds; t += 0.016) look.update(0.016, sounding, null, null);
 };
 
-describe('The hushed look (E25)', () => {
+describe('The hushed look', () => {
   it('a still pebble on the floor: smaller, flatter, no halo, no light, frozen swirl', () => {
     const look = new CreatureLook(S);
     look.noteOn();
@@ -66,7 +67,7 @@ describe('The hushed look (E25)', () => {
   });
 });
 
-describe('A hushed creature (E25, round 24)', () => {
+describe('A hushed creature', () => {
   afterEach(() => PortalManager.reset());
 
   const room = () => {
@@ -137,10 +138,11 @@ describe('A hushed creature (E25, round 24)', () => {
       song: [{ pitch: 'D4', length: '1/4' }],
       interval: 64,
     });
+    const answered = jest.spyOn(gate, 'flashHush');
     c.push(0, -4); // into the field: hushed at its edge
     expect(c.hushed).toBe(true);
     const u = gate.mesh.material.uniforms;
-    expect(gate.hushFlashes).toBe(1);
+    expect(answered).toHaveBeenCalledTimes(1);
     expect(u.uHush.value).toBe(1);
     expect(gate.mesh.material.visible).toBe(true);
     expect(gate.mesh.material.transparent).toBe(true);

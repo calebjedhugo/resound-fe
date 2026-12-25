@@ -1,8 +1,9 @@
 /**
- * E26 (round 22): doors that turn. A linked pair whose faces both carry `turns: true` maps by the
- * turn between their authored facings: the view through a face looks out of the turned partner face,
- * and walking through turns the player's heading and offset the same way. Without the flag (every
- * older level, whose faces often share the editor's default facing) a door maps by translation.
+ * Doors that turn: a linked pair whose faces both carry `turns: true` maps by
+ * the turn between their facings — the view through a face looks out of the
+ * turned partner face, and walking through turns the player's heading and
+ * offset the same way. Without the flag (every older level, whose faces often
+ * share the editor's default facing) a door maps by translation.
  */
 import gameState from 'core/GameState';
 import PortalManager, { doorTurn } from 'core/PortalManager';
@@ -50,7 +51,7 @@ async function stepTo(x, z) {
   await jest.runAllTimersAsync();
 }
 
-describe('Doors that turn (E26)', () => {
+describe('Doors that turn', () => {
   beforeEach(() => {
     TEST_PUZZLES['turn-room-on'] = level(true);
     TEST_PUZZLES['turn-room-off'] = level(false);
