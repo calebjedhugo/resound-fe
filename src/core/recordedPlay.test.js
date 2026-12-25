@@ -15,6 +15,11 @@
  * ends counts too (EXTRA_TAKES); and a gate waking from a lockout into
  * sound still going on keeps wrong notes quiet until a pause
  * (QUIET_FLASHES).
+ *
+ * And an opened gate stays open (2026-12-24), judging nothing more: played
+ * as in the game, a gate's stream ends at its first completed take. The
+ * takes and flashes recorded after it are still the matcher's: they are
+ * checked on a gate put back shut, its ears as they were, after each take.
  */
 import gameState from 'core/GameState';
 import Gate from 'entities/Gate';
@@ -60,8 +65,12 @@ const QUIET_FLASHES = {
   ],
 };
 
-/** Feed a stream to a fresh listener of its kind, frame by frame; what it did. */
-function replay(stream) {
+/**
+ * Feed a stream to a fresh listener of its kind, frame by frame; what it did.
+ * @param {{reshut: boolean}} how - reshut: a gate reads shut again after each
+ *   take (nothing else about it touched), so it goes on judging
+ */
+function replay(stream, { reshut }) {
   const isFountain = /fountain/.test(stream.id);
   const position = { x: 0, y: 0, z: 0 };
   jest.setSystemTime(EPOCH);
@@ -106,6 +115,7 @@ function replay(stream) {
       completions = opens.mock.calls.length;
       events.push(`T${ms}`);
       if (isFountain) break; // a fountain latches
+      if (reshut) listener.isOpen = false;
     }
     if (!isFountain) {
       if (listener.lockoutGlow > glow + 0.5) events.push(`M${ms}`);
@@ -121,15 +131,16 @@ const kindAndMs = (event) => [event[0], Number(event.slice(1))];
 describe('Recorded play of real levels, fed to real gates and fountains', () => {
   beforeAll(() => gameState.initMusicalClock(120));
 
-  it('every take completes and every wrong note flashes as before, within a frame or few', () => {
+  /** Every stream's events against the recorded ones (`expected` of them). */
+  const differencesFrom = (how, expected) => {
     const differences = [];
     heardStreams.forEach((stream) => {
-      const extra = EXTRA_TAKES[stream.id] || [];
+      const extra = how.reshut ? EXTRA_TAKES[stream.id] || [] : [];
       const quiet = QUIET_FLASHES[stream.id] || [];
-      const was = recorded.outcomes[stream.id]
-        .split(' ')
-        .filter((event) => event && !quiet.includes(event));
-      const heard = replay(stream);
+      const was = expected(
+        recorded.outcomes[stream.id].split(' ').filter((event) => event && !quiet.includes(event))
+      );
+      const heard = replay(stream, how);
       const now = heard.filter((event) => !extra.includes(event));
       const missing = extra.filter((event) => !heard.includes(event));
       if (missing.length) differences.push({ stream: stream.id, missingExtra: missing });
@@ -143,6 +154,21 @@ describe('Recorded play of real levels, fed to real gates and fountains', () => 
         }
       }
     });
-    expect(differences).toEqual([]);
+    return differences;
+  };
+
+  it('up to the take that opens it, a gate completes and flashes as before; open, it does neither again', () => {
+    const upToTheFirstTake = (events) => {
+      const first = events.findIndex((event) => event[0] === 'T');
+      return first === -1 ? events : events.slice(0, first + 1);
+    };
+    expect(differencesFrom({ reshut: false }, upToTheFirstTake)).toEqual([]);
+    // (the recordings do go on after an opening)
+    const all = heardStreams.map(({ id }) => recorded.outcomes[id].split(' '));
+    expect(all.some((events) => upToTheFirstTake(events).length < events.length)).toBe(true);
+  });
+
+  it('every take completes and every wrong note flashes as before on a gate shut again after each', () => {
+    expect(differencesFrom({ reshut: true }, (events) => events)).toEqual([]);
   });
 });

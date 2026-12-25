@@ -123,41 +123,53 @@ describe('Gates and Fountains recognizing songs', () => {
       expect(ctx.isGateOpen(gates[0])).toBe(true);
     });
 
-    it('sung once, the gate opens and then closes: no next loop holds it', async () => {
+    it('sung once, the gate opens and stays open', async () => {
       ctx.loadPuzzle('listening-gate-basic');
       await ctx.tick(16);
 
-      const song = [{ pitch: 'C4', length: '1/4' }];
-      const gates = ctx.getGates();
-
-      // Opens on the completed song (2026-11-25: open while it loops)...
-      ctx.startSinging(song);
+      const [gate] = ctx.getGates();
+      ctx.startSinging([{ pitch: 'C4', length: '1/4' }]);
       await ctx.advanceBeats(2);
-      expect(gates[0].openings).toBe(1);
-      // ...and with no next loop on time, it is closed again
-      expect(ctx.isGateOpen(gates[0])).toBe(false);
+      expect(gate.openings).toBe(1);
+      await ctx.advanceBeats(8); // no next loop
+      expect(ctx.isGateOpen(gate)).toBe(true);
     });
 
-    it('opens again for every fresh performance', async () => {
+    it('open, it counts no further performances: it opened once', async () => {
       ctx.loadPuzzle('listening-gate-basic');
       await ctx.tick(16);
 
       const song = [{ pitch: 'C4', length: '1/4' }];
-      const gates = ctx.getGates();
-
+      const [gate] = ctx.getGates();
       ctx.startSinging(song);
       await ctx.advanceBeats(4);
-      expect(gates[0].openings).toBe(1);
-      expect(ctx.isGateOpen(gates[0])).toBe(false);
+      expect(gate.openings).toBe(1);
 
-      // Play it again — the gate answers every correct performance. (Let a
-      // beat pass first: closing trims heard history, and a phrase whose
-      // leading-silence margin reaches into the trimmed region is
-      // unjudgeable by design.)
       await ctx.advanceBeats(2);
       ctx.startSinging(song);
       await ctx.advanceBeats(4);
-      expect(gates[0].openings).toBe(2);
+      expect(gate.openings).toBe(1);
+      expect(ctx.isGateOpen(gate)).toBe(true);
+    });
+
+    it('shut again, it opens for a fresh performance', async () => {
+      ctx.loadPuzzle('listening-gate-basic');
+      await ctx.tick(16);
+
+      const song = [{ pitch: 'C4', length: '1/4' }];
+      const [gate] = ctx.getGates();
+      ctx.startSinging(song);
+      await ctx.advanceBeats(4);
+      gate.close();
+
+      // (A beat first: closing trims heard history, and a phrase whose
+      // leading-silence margin reaches into it is unjudgeable by design)
+      await ctx.advanceBeats(2);
+      expect(ctx.isGateOpen(gate)).toBe(false);
+      ctx.startSinging(song);
+      await ctx.advanceBeats(4);
+      expect(gate.openings).toBe(2);
+      expect(ctx.isGateOpen(gate)).toBe(true);
     });
   });
 

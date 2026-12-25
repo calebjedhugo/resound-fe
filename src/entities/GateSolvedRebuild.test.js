@@ -129,7 +129,7 @@ const jumpTo = async (puzzleId, where = AT(1, 1)) => {
 const gateOf = (area, id) => area.entities.find((e) => e.type === 'gate' && e.gateId === id);
 const creaturesOf = (area) => area.entities.filter((e) => e.type === 'creature');
 
-describe('10.2: an area rebuilt with an open door keeps its keys singing', () => {
+describe('An area rebuilt with an open door keeps its keys singing', () => {
   it('a door key is the pair canonical id, whether or not the far face is loaded', async () => {
     PortalManager.enterWorld(PuzzleLoader.validate(JSON.parse(JSON.stringify(ROOM_A))));
     const h = gateOf(PortalManager.getArea('rebuild-room-a'), 'h');

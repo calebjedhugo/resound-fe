@@ -1,7 +1,7 @@
 /**
- * A gate is open while its song loops (ruled 2026-11-25, replacing the
- * latch): "the door opens at the completion of the first loop and stays
- * open so long as the loop continues." Through the game's own paths: real
+ * A gate opens at the completion of its song and stays open (ruled
+ * 2026-12-24, replacing "open while the song loops"): whatever its singers
+ * do next, until the pole takes one that opened it (GateKeys.test). Through the game's own paths: real
  * creatures singing on the beat (Creature.update / sing), the gate's
  * hearing and judging (ListeningManager, Gate, phraseMatching), the
  * player's position for the doorway, the pole's hold.
@@ -10,6 +10,7 @@ import gameState from 'core/GameState';
 import PortalManager from 'core/PortalManager';
 import PuzzleLoader from 'core/PuzzleLoader';
 import AbsorbManager from 'core/AbsorbManager';
+import { WORLD_SCALE } from 'core/constants';
 
 const C4 = { pitch: 'C4', length: '1/4' };
 const D4 = { pitch: 'D4', length: '1/4' };
@@ -105,7 +106,7 @@ afterEach(() => {
   gameState.mode = 'MENU';
 });
 
-describe('A gate is open while its song loops', () => {
+describe('A gate opens on its completed song and stays open', () => {
   const MELODY = [C4, E4, G4];
   let gate;
   let singer;
@@ -133,7 +134,7 @@ describe('A gate is open while its song loops', () => {
     expect(opensAt[0]).toBeLessThan(4.5);
   });
 
-  it('stays open, every frame, for as long as the loop goes on — walked through or not', async () => {
+  it('stays open, every frame, as the loop goes on — walked through or not', async () => {
     await untilOpen(gate);
     expect(await everClosed(gate, 12)).toBe(false);
 
@@ -145,32 +146,40 @@ describe('A gate is open while its song loops', () => {
     expect(gate.openings).toBe(1);
   });
 
-  it('closes when the loop stops: its singer carried out of range', async () => {
+  it('stays open when the loop stops: its singer moved out of range', async () => {
     await untilOpen(gate);
     await runBeats(4);
     moveTo(singer, gate.position.x, gate.position.z + 14); // heard to 10
-    await runBeats(4); // what's left of a loop, and its grace
-    expect(gate.isOpen).toBe(false);
+    expect(await everClosed(gate, 12)).toBe(false);
+    expect(gate.openings).toBe(1);
   });
 
-  it('closes when the pole takes its singer', async () => {
+  it('closes when the pole takes its singer, at the press', async () => {
     await untilOpen(gate);
-    singer.hold();
-    await runBeats(4);
+    // Beside the singer, looking at it (north = -z)
+    const { player, camera } = gameState;
+    player.position.x = singer.position.x;
+    player.position.z = singer.position.z + WORLD_SCALE;
+    camera.viewCenter = [0, 0];
+    camera.mouseOffset = [0, 0];
+    await frame();
+    AbsorbManager.absorb();
+    expect(AbsorbManager.busy).toBe(true);
+    expect(gate.isOpen).toBe(false);
+    await runBeats(6); // the singer in the pole: nothing opens it again
+    expect(player.inventory.filter(Boolean)).toHaveLength(1);
     expect(gate.isOpen).toBe(false);
   });
 
-  it('never closes on the player standing in it; once they are clear, it does', async () => {
+  it('the loop stopped, it stays open round the player standing in it, and once they are clear', async () => {
     await untilOpen(gate);
     gameState.player.position = { ...gate.position, y: 1.8 };
     gameState.player.elevation = 0;
-    singer.hold(); // the loop stops
-    await runBeats(6);
-    expect(gate.isOpen).toBe(true);
+    moveTo(singer, gate.position.x, gate.position.z + 14); // the loop stops
+    expect(await everClosed(gate, 6)).toBe(false);
 
     gameState.player.position = { x: gate.position.x, y: 1.8, z: gate.position.z + 6 };
-    await runBeats(0.1);
-    expect(gate.isOpen).toBe(false);
+    expect(await everClosed(gate, 6)).toBe(false);
   });
 
   it("a stall (a long frame) across the next loop's downbeat janks but does not close it", async () => {
@@ -189,19 +198,16 @@ describe('Loops and their rests', () => {
     expect(await everClosed(gate, 12)).toBe(false);
   });
 
-  it('a singer resting between songs is not looping: open on each song, closed in the gap', async () => {
+  it('a singer resting between songs: it opens on the first and stays open through every gap', async () => {
     const { gate } = enterRoom({ song: [C4], singers: [{ song: [C4], interval: 4 }] });
-    let sawClosedAfterOpen = false;
-    await runBeats(14, () => {
-      if (gate.openings > 0 && !gate.isOpen) sawClosedAfterOpen = true;
-    });
-    expect(sawClosedAfterOpen).toBe(true);
-    expect(gate.openings).toBeGreaterThanOrEqual(3); // it opened again for each song
+    await untilOpen(gate);
+    expect(await everClosed(gate, 14)).toBe(false); // three more songs and their gaps
+    expect(gate.openings).toBe(1);
   });
 });
 
 describe('Two singers looping a chord together', () => {
-  it('stays open while both loop; one carried off breaks the loop', async () => {
+  it('opens on the two together and stays open when one is moved off', async () => {
     const { gate, singers } = enterRoom({
       song: [[C4, E4]],
       singers: [
@@ -213,13 +219,12 @@ describe('Two singers looping a chord together', () => {
     expect(await everClosed(gate, 8)).toBe(false);
 
     moveTo(singers[1], gate.position.x + 14, gate.position.z);
-    await runBeats(3);
-    expect(gate.isOpen).toBe(false);
+    expect(await everClosed(gate, 8)).toBe(false);
   });
 });
 
-describe('A wrong note breaks the loop', () => {
-  it('a stranger singing beside the door closes it', async () => {
+describe('An open gate judges nothing', () => {
+  it('a stranger singing beside it brings no flash and no lockout, and leaves it open', async () => {
     const { gate, singers } = enterRoom({
       song: [C4],
       singers: [
@@ -230,9 +235,16 @@ describe('A wrong note breaks the loop', () => {
     moveTo(singers[1], 999, 999); // out of earshot until wanted
     await untilOpen(gate);
     moveTo(singers[1], gate.position.x + 3, gate.position.z);
+    let heard = false;
+    let red = 0;
     singers[1].sing(); // a D4 now
-    await runBeats(1);
-    expect(gate.isOpen).toBe(false);
+    await runBeats(4, () => {
+      heard = heard || singers[1].isSounding();
+      red = Math.max(red, gate.lockoutGlow);
+    });
+    expect(heard).toBe(true);
+    expect(red).toBe(0);
+    expect(gate.isOpen).toBe(true);
   });
 });
 

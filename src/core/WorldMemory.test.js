@@ -151,7 +151,6 @@ describe('An area pruned and built again comes back as it was left', () => {
     ctx.stopSinging();
     const [opened] = ctx.getGates();
     expect(opened.openings).toBe(1);
-    opened.open(); // held open by fiat (no loop to stop)
     const { openings } = opened;
 
     await awayAndBack();
@@ -162,19 +161,17 @@ describe('An area pruned and built again comes back as it was left', () => {
     expect(gate.openings).toBe(openings);
   });
 
-  it('a gate its loop held comes back open long enough to hear the loop again', async () => {
-    const [opened] = ctx.getGates();
-    opened.open(Date.now() + 200); // a loop's next song due in 200 ms
+  it('a gate its song opened comes back open and stays open, no loop going on', async () => {
+    ctx.startSinging(ctx.getGates()[0].requiredSong);
+    await ctx.advanceBeats(4);
+    expect(ctx.isGateOpen(ctx.getGates()[0])).toBe(true);
 
     await awayAndBack();
 
-    // Rebuilt: open for two of its song's spans (E4: a beat each), so a
-    // loop still going on (its singers keep their phase) is heard whole
     const [gate] = ctx.getGates();
     expect(ctx.isGateOpen(gate)).toBe(true);
-    // ...and no loop comes: closed
-    await ctx.advanceBeats(3);
-    expect(ctx.isGateOpen(gate)).toBe(false);
+    await ctx.advanceBeats(12);
+    expect(ctx.isGateOpen(gate)).toBe(true);
   });
 
   it('an activated fountain stays activated, its song not played again', async () => {

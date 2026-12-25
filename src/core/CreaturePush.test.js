@@ -11,6 +11,7 @@
  * box x 22.5..25.5, z 13.5..16.5) between walls (24, 12) and (24, 18).
  */
 import CollisionDetector from 'core/CollisionDetector';
+import Creature from 'entities/Creature';
 import { PLAYER_COLLISION_RADIUS } from 'core/constants';
 
 const CONTACT = PLAYER_COLLISION_RADIUS + 0.9; // player body + creature body
@@ -127,17 +128,40 @@ describe('A pushed creature never enters a gate', () => {
     expect(inGateBox(creature)).toBe(false);
   });
 
-  it('nor does its own drift carry it into an open gate (no creature enters one by any means)', async () => {
+  it('nor does its own drift carry it into an open gate: coming into its field it is hushed at the edge', async () => {
+    creature.audibleRange = 5; // the gate hears it to 5 units: its field
     gate.open();
-    creature.position.x = 21;
+    creature.position.x = gate.position.x - 7;
     creature.velocity.x = creature.maxSpeed; // a shove east, as a dissonance gives
-    for (let t = 0; t < 500; t += 16) {
+    for (let t = 0; t < 1500 && !creature.hushed; t += 16) {
+      creature.velocity.x = creature.maxSpeed;
       // eslint-disable-next-line no-await-in-loop
       await ctx.tick(16);
       expect(inGateBox(creature)).toBe(false);
     }
+    expect(creature.hushed).toBe(true);
+    expect(gate.position.x - creature.position.x).toBeGreaterThanOrEqual(5);
+    expect(gate.position.x - creature.position.x).toBeLessThan(5.3);
+    // Silent and still from then on, whatever drives it
+    const { x } = creature.position;
+    creature.velocity.x = creature.maxSpeed;
+    await ctx.tick(160);
+    expect(creature.position.x).toBe(x);
     expect(ctx.isGateOpen(gate)).toBe(true);
-    // It drifted up to the doorway's face and parked there
+  });
+
+  it('one let out inside the field drifts to the open gate’s face and parks there', async () => {
+    creature.position.x = -30; // out of its ear as it opens: no key of it
+    gate.open();
+    creature = new Creature({ x: 21, y: 0, z: 15 }, { ...creature.toSpec() });
+    ctx.getEntityManager().add(creature);
+    for (let t = 0; t < 500; t += 16) {
+      creature.velocity.x = creature.maxSpeed;
+      // eslint-disable-next-line no-await-in-loop
+      await ctx.tick(16);
+      expect(inGateBox(creature)).toBe(false);
+    }
+    expect(creature.hushed).toBe(false);
     expect(creature.position.x).toBeGreaterThan(GATE_WEST_FACE - creature.size - 0.15);
   });
 });

@@ -35,18 +35,19 @@ describe('Gate open/close state', () => {
     expect(gate.mesh.material.opacity).toBe(1); // sealed again
   });
 
-  it('a loop that stops closes it — never on the player standing in it', () => {
+  it('nothing sung to it any more, it stays open — the player in it or clear of it', () => {
     const gate = new Gate({ x: 30, y: 0, z: 30 }, { song });
     gameState.player.position = { x: 30, y: 1.8, z: 30 }; // in it
     gameState.player.elevation = 0;
-    gate.open(Date.now() - 1); // its next loop was due a moment ago
+    gate.open();
+    jest.advanceTimersByTime(60000);
     gate.update(0.016);
-    gate.update(0.016);
-    expect(gate.isOpen).toBe(true); // occupied
+    expect(gate.isOpen).toBe(true);
 
     gameState.player.position = { x: 30, y: 1.8, z: 36 }; // clear
+    jest.advanceTimersByTime(60000);
     gate.update(0.016);
-    expect(gate.isOpen).toBe(false);
+    expect(gate.isOpen).toBe(true);
   });
 
   it('an alwaysOpen face starts open and never closes', () => {

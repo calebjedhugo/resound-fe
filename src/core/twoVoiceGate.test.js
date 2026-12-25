@@ -83,12 +83,13 @@ const offsetsOf = (song) => {
 };
 
 /** Count every completion the gate judges (Gate.update opens on each). */
-const countCompletions = (gate) => {
+const countCompletions = (gate, { reshut = false } = {}) => {
   const at = [];
   const original = gate.open.bind(gate);
-  jest.spyOn(gate, 'open').mockImplementation(() => {
+  jest.spyOn(gate, 'open').mockImplementation((how) => {
     at.push(Date.now());
-    return original();
+    original(how);
+    if (reshut) gate.isOpen = false; // nothing else about it touched
   });
   return at;
 };
@@ -185,8 +186,8 @@ describe('Two creatures singing a two-voice gate song, back to back', () => {
     });
   });
 
-  it('the gate counts EVERY loop: a completion does not eat the next take', async () => {
-    const completions = countCompletions(gate);
+  it('put back shut after each, the gate opens on EVERY loop: a completion does not eat the next take', async () => {
+    const completions = countCompletions(gate, { reshut: true });
     await runFor(8 * LOOP_MS + 200);
 
     expect(completions.length).toBe(8);
@@ -196,7 +197,7 @@ describe('Two creatures singing a two-voice gate song, back to back', () => {
     });
   });
 
-  it('the door stays held through back-to-back loops: walking out never closes it', async () => {
+  it('once open it stays open through back-to-back loops: walking out never closes it', async () => {
     await framesUntil(() => gate.isOpen, 2 * LOOP_MS);
     expect(gate.isOpen).toBe(true);
 
@@ -205,9 +206,10 @@ describe('Two creatures singing a two-voice gate song, back to back', () => {
     while (Date.now() < until) {
       // eslint-disable-next-line no-await-in-loop
       await frame();
-      if (!gate.isHeldOpen()) lapses.push(Date.now() - beatZeroMs);
+      if (!gate.isOpen) lapses.push(Date.now() - beatZeroMs);
     }
     expect(lapses).toEqual([]);
+    expect(gate.openings).toBe(1);
 
     // Through the door and out the far side, mid-loop: it stays open
     ctx.setPlayerPosition({ x: gate.position.x, z: gate.position.z });

@@ -100,11 +100,9 @@ Files (`ui/` + `model/`):
   filled. **Trailing rests LENGTHEN the song as the game reads it**
   (`targetTimeline.totalBeats`): a gate opens that much later, nothing else
   may sound during them (in-window exclusivity), and a back-to-back
-  creature's `period` grows to the whole measure. Both filled: the loop
-  holds as before, one measure long. Mixed, it breaks: a filled gate never
-  opens for a back-to-back singer of the unfilled copy (its next loop lands
-  in the rests); an unfilled gate opens for ~¼ beat a loop for a filled
-  one (measured 2026-11-28). Open both songs so both fill.
+  creature's `period` grows to the whole measure. Mixed, a
+  filled gate never opens for a back-to-back singer of the unfilled copy
+  (its next loop lands in the rests). Open both songs so both fill.
 - **SongModel.js** (`model/`) — pure measure-aware editing model (cursor, transpose, dot, chords).
 - **RhythmPalette.js** — 32nd … whole (shortest to longest, MuseScore's
   order, ruled 2026-11-24: keys 2 = 32nd, 3 = 16th, 4 = 8th, 5 = quarter,

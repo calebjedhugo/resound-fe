@@ -1187,31 +1187,33 @@ describe('PortalManager live neighbor (stage 3)', () => {
     expect(after).not.toBeCloseTo(before);
   });
 
-  it('one clock: tempo blends toward a mismatched neighbor near its door', async () => {
+  it('one clock: tempo glides toward a mismatched neighbor near its door, to the midpoint in it', async () => {
     const clock = ctx.getMusicalClock();
-    const blendAt = (playerPos) => {
-      const d = getDistance(playerPos, gate.position);
-      const influence = 0.5 * Math.max(0, 1 - d / gate.audibleRange);
-      return 120 + (60 - 120) * influence;
-    };
+    const standAt = (z) => ctx.setPlayerPosition({ x: 5 * WORLD_SCALE, z: z * WORLD_SCALE });
 
     // Far from the door (outside the gate's range): pure active-area tempo
-    ctx.setPlayerPosition({ x: 5 * WORLD_SCALE, z: 9 * WORLD_SCALE });
-    await ctx.tick(16);
+    standAt(9);
+    await ctx.advanceBeats(8);
     expect(clock.tempo).toBeCloseTo(120);
 
-    // Nearing the door: tempo eases toward the neighbor's 60 BPM
-    ctx.setPlayerPosition({ x: 5 * WORLD_SCALE, z: 4 * WORLD_SCALE });
-    await ctx.tick(16);
-    const nearTempo = clock.tempo;
-    expect(nearTempo).toBeCloseTo(blendAt(gameState.player.position), 1);
-    expect(nearTempo).toBeLessThan(120);
-    expect(nearTempo).toBeGreaterThan(60);
+    // Put down near the door, the pulse doesn't jump: a tenth a beat at most
+    standAt(4);
+    await ctx.advanceBeats(0.5);
+    expect(clock.tempo).toBeLessThan(120);
+    expect(clock.tempo).toBeGreaterThan(120 * 0.94);
 
-    // At the doorway itself: closer still to the neighbor's tempo
-    ctx.setPlayerPosition({ x: 5 * WORLD_SCALE, z: 2 * WORLD_SCALE });
-    await ctx.tick(16);
-    expect(clock.tempo).toBeLessThan(nearTempo);
+    // ...and settles between the two rooms' tempos
+    await ctx.advanceBeats(8);
+    const nearTempo = clock.tempo;
+    expect(nearTempo).toBeLessThan(120);
+    expect(nearTempo).toBeGreaterThan(90);
+    await ctx.advanceBeats(2);
+    expect(clock.tempo).toBeCloseTo(nearTempo, 6); // it holds while the player stands
+
+    // In the doorway itself: half way from 120 to the neighbor's 60
+    standAt(2);
+    await ctx.advanceBeats(8);
+    expect(clock.tempo).toBeCloseTo(90, 6);
   });
 
   it('crossing swaps to the SAME live neighbor: state and clock persist', async () => {
@@ -1283,23 +1285,24 @@ describe('PortalManager same-puzzle door (in-level teleporter)', () => {
     expect(gameState.entities).toBe(entitiesBefore);
   });
 
-  it('a door whose loop stops stays open around its occupant, and closes once they step clear', async () => {
-    doorA.open(Date.now() + 100); // its loop's next song due in 100 ms — and it never comes
+  it('an open door nobody sings to stays open round its occupant, and once they step clear', async () => {
+    doorA.open();
     await ctx.tick(16); // one door, two faces: door-b mirrors open
     await stepTo(5 * WORLD_SCALE, 2 * WORLD_SCALE + 1); // entry commits: standing in door-b
 
-    // The loop has stopped, but a door never closes on a body
     await ctx.advanceBeats(12);
     expect(doorB.isOpen).toBe(true);
     expect(doorA.isOpen).toBe(true);
 
-    // Stepping fully clear (BODY included — closing while the player's
-    // radius still overlaps the box would wedge them): both faces close
     await stepTo(5 * WORLD_SCALE, 8 * WORLD_SCALE + 2.5);
+    await ctx.advanceBeats(12);
+    expect(doorB.isOpen).toBe(true);
+    expect(doorA.isOpen).toBe(true);
+
+    // One face closing closes both, solid for everyone
+    doorB.close();
     await ctx.tick(32);
-    expect(doorB.isOpen).toBe(false);
     expect(doorA.isOpen).toBe(false);
-    // Closed again: solid for everyone
     const atDoor = { x: 5 * WORLD_SCALE, y: 0, z: 8 * WORLD_SCALE };
     expect(CollisionDetector.checkCollision(atDoor, 0.5, 'some-creature')).toBe(true);
   });
@@ -1746,11 +1749,10 @@ describe('One door, two faces: the pair SHARES ITS EARS (ruled 2026-07-11)', () 
     expect(gate.openings).toBe(1);
   });
 
-  it('a singer looping the song on the far side holds the door open; carried out of range, it closes', async () => {
-    // Open while its song loops (2026-11-25): the singer stands in area B
-    // beside door-b (3 units, heard to 15) singing the door's C4 back to
-    // back (interval = the song's length); the player crosses from A into
-    // B, steps clear, and the door stays open while the loop goes on.
+  it('a singer on the far side opens both faces; moved out of range, both stay open', async () => {
+    // A gate opened on its song stays open (2026-12-24): the singer stands
+    // in area B beside door-b (3 units, heard to 15) singing the door's C4;
+    // the player crosses from A into B and steps clear.
     loadWithSinger({
       position: { x: 5, y: 0, z: 6 },
       song: [{ pitch: 'C4', length: '1/4' }],
@@ -1774,9 +1776,9 @@ describe('One door, two faces: the pair SHARES ITS EARS (ruled 2026-07-11)', () 
 
     singer.position.x = 9 * WORLD_SCALE; // ~22 from door-b: out of range
     singer.position.z = 1 * WORLD_SCALE;
-    await ctx.advanceBeats(2);
-    expect(doorB.isOpen).toBe(false);
-    expect(doorA.isOpen).toBe(false);
+    await ctx.advanceBeats(12);
+    expect(doorB.isOpen).toBe(true);
+    expect(doorA.isOpen).toBe(true);
   });
 
   it('a SAME-AREA pair shares ears too: a note beside one face reaches the other', async () => {
@@ -2116,6 +2118,9 @@ describe('Cross-seam sound moves creatures (harmony forces through the doorway)'
     await jest.runAllTimersAsync(); // let the neighbor area load live
 
     const [gate] = ctx.getGates(); // door-a at grid (5,2) -> world z 6
+    // Open BEFORE the mover is there: a voice in its ear as it opened would
+    // be a key of it, frozen; one set down in its field drifts freely
+    gate.open();
     // Mover: in the ACTIVE area, 6 units south of the door, singing F#4 — a
     // major third above the neighbor's D4 (consonant -> attraction). Both
     // creatures start singing on the first beat.
@@ -2126,7 +2131,6 @@ describe('Cross-seam sound moves creatures (harmony forces through the doorway)'
       audibleRange: 15,
     });
     const startZ = mover.position.z;
-    gate.open();
 
     await ctx.tick(800);
 

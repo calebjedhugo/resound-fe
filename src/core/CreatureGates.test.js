@@ -16,6 +16,7 @@ import gameState from 'core/GameState';
 import CollisionDetector from 'core/CollisionDetector';
 import PortalManager from 'core/PortalManager';
 import WaystoneGatePad from 'entities/WaystoneGatePad';
+import Creature from 'entities/Creature';
 
 const BOX = 1.5;
 // A drift stops up to one frame's step short of a face (discrete moves)
@@ -184,29 +185,53 @@ describe("A song's push never carries a creature into an open gate", () => {
     jest.useFakeTimers();
   });
 
-  it('a dissonance drives it to the open gate, which stops it at its face', async () => {
-    ctx.loadPuzzle('creature-dissonance'); // creature at (30, 15), player at (15, 15)
-    const [creature] = ctx.getCreatures();
-    creature.position.x = 32;
-    const gate = ctx.addGate({
-      position: { x: 36, y: 0, z: 15 }, // box x 34.5..37.5
-      song: [{ pitch: 'G5', length: '1/4' }],
-    });
-    gate.open();
+  /** A minor 2nd from the player's side, again and again, drives it east at `gate` */
+  const driveEast = async (creature, gate) => {
     const entityManager = ctx.getEntityManager();
-
-    let furthest = creature.position.x;
     for (let t = 0; t < 1500; t += 16) {
-      // A minor 2nd from the player's side, again and again: repels it east
       if (t % 400 === 0) ctx.startSinging([{ pitch: 'C#4', length: '1/1' }], 480);
       ctx.getMusicalClock().update(0.016);
       entityManager.update(0.016);
-      furthest = Math.max(furthest, creature.position.x);
       expect(inBox(creature, gate.position)).toBe(false);
       // eslint-disable-next-line no-await-in-loop, no-promise-executor-return
       await new Promise((resolve) => setTimeout(resolve, 16));
     }
+  };
+
+  it('a dissonance drives it as far as the open gate’s field, where it is hushed', async () => {
+    ctx.loadPuzzle('creature-dissonance'); // creature at (30, 15), player at (15, 15)
+    const [creature] = ctx.getCreatures();
+    const gate = ctx.addGate({
+      position: { x: 36, y: 0, z: 15 },
+      song: [{ pitch: 'G5', length: '1/4' }],
+    });
+    gate.earRange = 4; // its field
+    creature.position.x = 31.5;
+    gate.open();
+    await driveEast(creature, gate);
+
+    expect(creature.hushed).toBe(true);
+    expect(creature.position.x).toBeGreaterThan(31.5); // driven...
+    expect(gate.position.x - creature.position.x).toBeGreaterThanOrEqual(4); // ...to the edge
+    expect(gate.position.x - creature.position.x).toBeLessThan(4.3);
     expect(ctx.isGateOpen(gate)).toBe(true);
-    expect(furthest).toBeGreaterThan(34.5 - creature.size - 0.15); // driven all the way to it
+  }, 10000);
+
+  it('one let out inside its field, no key of it, is stopped at its face', async () => {
+    ctx.loadPuzzle('creature-dissonance');
+    const [other] = ctx.getCreatures();
+    const gate = ctx.addGate({
+      position: { x: 36, y: 0, z: 15 }, // box x 34.5..37.5
+      song: [{ pitch: 'G5', length: '1/4' }],
+    });
+    other.position.x = -30; // out of its ear as it opens
+    gate.open();
+    const creature = new Creature({ x: 32, y: 0, z: 15 }, other.toSpec());
+    ctx.getEntityManager().add(creature);
+    await driveEast(creature, gate);
+
+    expect(creature.hushed).toBe(false);
+    expect(creature.position.x).toBeGreaterThan(34.5 - creature.size - 0.15); // driven all the way
+    expect(ctx.isGateOpen(gate)).toBe(true);
   }, 10000);
 });
