@@ -20,6 +20,8 @@ export const CHORD_SETTLE_BEATS = 1;
 // A wrong voice flashes a chord gate again only once it has been out of the
 // gate's ear for longer than this (beats)
 export const CHORD_REFLASH_BEATS = 1;
+// A frame longer than this (beats) is a stall: the clock jumped, not the world
+const STALL_BEATS = 0.5;
 
 /** Every pitch a song names, as MIDI (chords and voices walked, rests skipped). */
 export function songMidis(song) {
@@ -157,6 +159,7 @@ class Gate extends Entity {
     this._watchStarted = false;
     this._lastWatchBeat = -Infinity;
     this._earScratch = new Set();
+    this._lastFrameBeat = Infinity; // (_stalled)
 
     if (this.mode === 'chord') {
       this._chordSinceBeat = null; // since when its chord has sounded, whole and alone
@@ -319,6 +322,7 @@ class Gate extends Entity {
     this._updateMismatchFlash();
     this._updateHushFlash(deltaTime);
     this._watchField();
+    if (this._stalled() && !this.isOpen) this.wakeIntoSong();
     if (!this.isOpen) this._reopenIfReturned();
     if (this.isOpen && !this.alwaysOpen) {
       if (this.capturedNotes.length > 0) this.capturedNotes = [];
@@ -330,6 +334,19 @@ class Gate extends Entity {
     if (this.mode === 'chord') this._judgeChord();
     else this._judgePerformance();
     this._updateFade(deltaTime);
+  }
+
+  /**
+   * Did the clock jump since its last frame (a stalled machine, a tab come
+   * back to)? The notes that fell in it come late and all at once, and every
+   * voice seems long gone from its ear: no wrong note, so it wakes into them.
+   */
+  _stalled() {
+    if (!gameState.musicalClock) return false;
+    const beat = gameState.musicalClock.getCurrentBeat();
+    const jumped = beat - this._lastFrameBeat > STALL_BEATS;
+    this._lastFrameBeat = beat;
+    return jumped;
   }
 
   /** A timed gate judges what it has heard against its song. */
