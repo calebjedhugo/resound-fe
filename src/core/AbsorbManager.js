@@ -40,6 +40,7 @@
  * duplicating or losing one.
  */
 import gameState from 'core/GameState';
+import EventLog from 'core/EventLog';
 import AudioPrewarm from 'core/AudioPrewarm';
 import CameraController from 'core/CameraController';
 import CollisionDetector from 'core/CollisionDetector';
@@ -290,6 +291,7 @@ class AbsorbManager {
     // gate it is a key of closes now, so nobody can step into one while the
     // pole is still reaching
     creature.reachedFor = true;
+    EventLog.add('take', { song: creature.song, position: { ...creature.position } });
     Gate.singerTaken(creature);
     Gate.keyTaken(creature);
     this._action = {
@@ -340,6 +342,7 @@ class AbsorbManager {
       { ...held.spec, dormant: true, firstSingBeat }
     );
     area.entityManager.add(creature);
+    EventLog.add('release', { song: creature.song, position: { ...creature.position } });
     // Its voice and first song built NOW, so the beat it sings on builds
     // nothing (a fresh instrument has no voice yet; core/AudioPrewarm)
     AudioPrewarm.prepareNow(creature.instrument, creature.song, gameState.musicalClock?.tempo);

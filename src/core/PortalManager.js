@@ -42,6 +42,7 @@ import ListeningManager from 'core/ListeningManager';
 import AudioPrewarm from 'core/AudioPrewarm';
 import WorldMemory from 'core/WorldMemory';
 import gameState from 'core/GameState';
+import CameraController from 'core/CameraController';
 import isSounding from 'core/sounding';
 import {
   WORLD_SCALE,
@@ -372,9 +373,12 @@ class PortalManager {
    * the player at its start, and start the ONE world clock at its tempo.
    * Any previously loaded world is torn down first.
    * @param {object} puzzleData - validated puzzle JSON
+   * @param {?object} [saved] - a saved world to go on with (core/SaveGame),
+   *   `puzzleData` being the area its player stands in
+   * @param {Map<string, object>} [puzzles] - every puzzle `saved` names
    * @returns {Area} the new active area
    */
-  enterWorld(puzzleData) {
+  enterWorld(puzzleData, saved = null, puzzles = null) {
     // An active area we don't own (the test harness's sandbox) must still be
     // torn down — its entities hold ListeningManager registrations
     const orphan =
@@ -385,15 +389,56 @@ class PortalManager {
     if (orphan) orphan.dispose();
     // Clock FIRST: creatures schedule their next sing from the clock at
     // construction time, so the world's clock must exist before buildArea
-    gameState.initMusicalClock((puzzleData && puzzleData.tempo) || 120);
+    gameState.initMusicalClock((saved && saved.entryTempo) || puzzleData.tempo || 120);
+    if (saved) {
+      // What happened, and the beat it had reached, before anything is built
+      gameState.musicalClock.currentBeat = saved.beat;
+      gameState.musicalClock.setTempo(saved.tempo);
+      WorldMemory.restore(saved.memory, puzzles);
+    }
     const area = PuzzleLoader.buildArea(puzzleData);
     this._areas.set(area.id, area);
-    // The entry area is heard from its start: nothing to wake (_wakeChangedEars)
-    this._earAreas = new Set([area.id]);
+    // The entry area is heard from its start: nothing to wake
+    // (_wakeChangedEars); a saved one's gates wake into its middle
+    this._earAreas = new Set(saved ? [] : [area.id]);
     this._setActiveArea(area);
-    PuzzleLoader.placePlayerAtStart(puzzleData, gameState);
+    if (saved) this._placeSavedPlayer(saved);
+    else PuzzleLoader.placePlayerAtStart(puzzleData, gameState);
     this._afterActiveChange();
+    if (saved && saved.player.insideDoor) {
+      // Saved in a doorway they had crossed: no crossing until they step out
+      const gate = this._linkedGates.find((g) => g.gateId === saved.player.insideDoor);
+      if (gate) this._insideDoor = { gate, crossed: true };
+    }
     return area;
+  }
+
+  /** The player as a saved world left them (core/SaveGame). */
+  // eslint-disable-next-line class-methods-use-this
+  _placeSavedPlayer({ player, activeWaystone }) {
+    Object.assign(gameState.player, {
+      position: { ...player.position },
+      elevation: player.elevation,
+      activeSlot: player.activeSlot,
+      // Ids of their own: this session's takes count from 1 again
+      inventory: player.inventory.map((held, i) => held && { ...held, id: `saved_${i}` }),
+    });
+    gameState.activeWaystone = activeWaystone;
+    // The same view, whatever the mouse adds to it now
+    gameState.camera.viewCenter = [...player.view];
+    const shown = CameraController.getView(gameState);
+    gameState.camera.viewCenter = player.view.map((angle, i) => 2 * angle - shown[i]);
+    syncCameraToPlayer(gameState.player.position);
+  }
+
+  /** The gate id of the doorway the player stands in after crossing, or null. */
+  occupiedDoor() {
+    return this._insideDoor ? this._insideDoor.gate.gateId : null;
+  }
+
+  /** Every loaded area: the active one and its live neighbours. */
+  loadedAreas() {
+    return [...this._areas.values()];
   }
 
   /** The area the player stands in (null when no world is loaded). */

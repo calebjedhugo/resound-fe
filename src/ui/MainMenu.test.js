@@ -28,3 +28,15 @@ it('has no Editor entry otherwise (the shipped game)', () => {
   menu.show();
   expect(editorButton(menu)).toBeUndefined();
 });
+
+it('offers the world last played first, and marks every saved one', () => {
+  const select = jest.fn();
+  const saves = [{ entryId: 'a', entryName: 'A', areaId: 'z', areaName: 'Z' }];
+  const menu = new MainMenu(puzzles, select, progress, null, () => saves);
+  menu.show();
+  const [first] = menu.entries();
+  expect(first.textContent).toBe('Continue: A (in Z)');
+  expect(menu.element.querySelector('.puzzle-name').textContent).toBe('A (continue)');
+  first.click();
+  expect(select).toHaveBeenCalledWith('a');
+});

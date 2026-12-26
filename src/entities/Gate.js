@@ -4,6 +4,7 @@ import { evaluatePhrasesCached, TOL_BEATS, PHRASE_GAP_BEATS } from 'core/phraseM
 import SongMatcher from 'core/SongMatcher';
 import { soundingBeats } from 'core/noteBeats';
 import gameState from 'core/GameState';
+import EventLog from 'core/EventLog';
 import WorldMemory from 'core/WorldMemory';
 import { creaturesOf, gatesOf, soundSourcesOf } from 'core/areaLists';
 import { getDistance } from 'core/utils';
@@ -1115,8 +1116,13 @@ class Gate extends Entity {
    * lockout, decaying as the window runs out, so the glow doubles as the
    * "gate is resetting — wait" signifier.
    */
+  _logged() {
+    return { area: this.area ? this.area.id : null, gate: this.gateId || this.id };
+  }
+
   _flashMismatch() {
     this._flashedSinceWake = true; // (_endWake)
+    EventLog.add('gate-flash', this._logged());
     if (!this.mesh || !this.mesh.material) return;
     this._mismatchFlashUntil = worldNow() + Gate.MISMATCH_LOCKOUT_MS;
     this.mesh.material.uniforms.uLockout.value = 1;
@@ -1150,6 +1156,7 @@ class Gate extends Entity {
     this.isOpen = true;
     this._missing = [];
     this.openings += 1;
+    EventLog.add('gate-open', this._logged());
     // The world remembers it opened: ambient voices wait for that
     if (this.area) WorldMemory.noteOpened(this.area.id, this.gateId || this.id);
     // Nothing it judged before outlives the opening
@@ -1172,6 +1179,7 @@ class Gate extends Entity {
    */
   close() {
     if (this.alwaysOpen) return;
+    if (this.isOpen) EventLog.add('gate-shut', this._logged());
     this.isOpen = false;
     this._forgetHeard();
     this._inProgress = false;

@@ -1,6 +1,7 @@
 import AudioPrewarm from 'core/AudioPrewarm';
 import WorldMemory from 'core/WorldMemory';
 import gameState from 'core/GameState';
+import EventLog from 'core/EventLog';
 import ListeningManager from 'core/ListeningManager';
 import HarmonyAnalyzer from 'core/HarmonyAnalyzer';
 import SongMatcher from 'core/SongMatcher';
@@ -959,6 +960,7 @@ class Creature extends Entity {
   hush(byGate = null, instant = false) {
     if (this.hushed) return;
     this.hushed = true;
+    if (!instant) EventLog.add('hush', { area: this.area ? this.area.id : null, song: this.song });
     if (this.look) this.look.setHushed(true, instant);
     if (byGate && !instant) byGate.flashHush(this.ownHarmony().main);
     this.instrument.stop();

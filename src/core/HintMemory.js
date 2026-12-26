@@ -43,6 +43,11 @@ class HintMemory {
     this._performed.add(hintId);
   }
 
+  /** Every hint performed this playthrough (core/SaveGame). */
+  static performed() {
+    return [...this._performed];
+  }
+
   static reset() {
     this._teaches = null;
     this._performed = new Set();

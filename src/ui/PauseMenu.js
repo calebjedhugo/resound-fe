@@ -13,13 +13,18 @@ class PauseMenu extends Menu {
    *   launched this game (core/playLink), or in a dev build (editor mode):
    *   the menu offers it as `editorLabel`
    * @param {string} [editorLabel]
+   * @param {object} [extras]
+   * @param {?function(): string} [extras.note] - a line under the title (the save)
+   * @param {?Function} [extras.onStartOver] - the world again from its start
+   * @param {?Function} [extras.onReportBug] - dev builds (ui/BugReporter)
    */
   constructor(
     onContinue,
     onExit,
     onNextPuzzle,
     onBackToEditor = null,
-    editorLabel = 'Back to Editor'
+    editorLabel = 'Back to Editor',
+    { note = null, onStartOver = null, onReportBug = null } = {}
   ) {
     super('pause-menu');
     this.onContinue = onContinue;
@@ -27,6 +32,9 @@ class PauseMenu extends Menu {
     this.onNextPuzzle = onNextPuzzle;
     this.onBackToEditor = onBackToEditor;
     this.editorLabel = editorLabel;
+    this.note = note;
+    this.onStartOver = onStartOver;
+    this.onReportBug = onReportBug;
     this.soundButton = null;
     // Sound toggled by its key (P, Share) while paused: the entry follows
     Sound.onChange(() => this._labelSound());
@@ -58,6 +66,13 @@ class PauseMenu extends Menu {
     title.textContent = isPuzzleComplete ? 'Puzzle Complete!' : 'Paused';
     this.element.appendChild(title);
 
+    if (this.note) {
+      const note = document.createElement('p');
+      note.className = 'menu-subtitle';
+      note.textContent = this.note();
+      this.element.appendChild(note);
+    }
+
     // Button container
     const buttonContainer = document.createElement('div');
     buttonContainer.className = 'button-container';
@@ -84,6 +99,14 @@ class PauseMenu extends Menu {
         }
       });
       buttonContainer.appendChild(nextButton);
+    }
+
+    if (this.onReportBug) {
+      const reportButton = document.createElement('button');
+      reportButton.className = 'menu-button';
+      reportButton.textContent = 'Report Bug (B)';
+      reportButton.addEventListener('click', () => this.onReportBug());
+      buttonContainer.appendChild(reportButton);
     }
 
     // Launched by the editor's Play: straight back to it, on the same level
@@ -119,6 +142,24 @@ class PauseMenu extends Menu {
     this._labelSound();
     this.soundButton.addEventListener('click', () => Sound.toggle());
     buttonContainer.appendChild(this.soundButton);
+
+    // Start over: asks once more, since what was done is left behind
+    if (this.onStartOver) {
+      const startOverButton = document.createElement('button');
+      startOverButton.className = 'menu-button';
+      startOverButton.textContent = 'Start Over';
+      let asked = false;
+      startOverButton.addEventListener('click', () => {
+        if (asked) this.onStartOver();
+        else startOverButton.textContent = 'Start Over: are you sure?';
+        asked = true;
+      });
+      startOverButton.addEventListener('blur', () => {
+        asked = false;
+        startOverButton.textContent = 'Start Over';
+      });
+      buttonContainer.appendChild(startOverButton);
+    }
 
     // Exit button
     const exitButton = document.createElement('button');

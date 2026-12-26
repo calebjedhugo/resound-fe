@@ -38,6 +38,32 @@ const released = new Map(); // puzzleId -> Map<key, saved state>
 // Every gate that has ever opened ("<puzzleId>:<gateId>"): what an ambient
 // voice waits for (Creature.ambientAfter), its area loaded or not
 const opened = new Set();
+// Which entity of the puzzle each index is (signatureOf), for a saved game
+const signatures = new Map(); // puzzleId -> Map<entity index, signature>
+
+/**
+ * What makes an entity of a puzzle's JSON the same one after the level was
+ * edited: its kind, place, name and song (hashed). A setting changed beside
+ * these leaves it the same.
+ * @param {object} data - an entry of the puzzle's `entities`
+ * @returns {string}
+ */
+export function signatureOf({ type, id, position, song, mode, data = {} }) {
+  const { x, y, z } = position;
+  const text = JSON.stringify([type, id, x, y, z, song || data.song, mode, data.interval]);
+  let hash = 5381;
+  // eslint-disable-next-line no-bitwise
+  for (let i = 0; i < text.length; i += 1) hash = (hash * 33 + text.charCodeAt(i)) >>> 0;
+  return `${type}-${hash.toString(36)}`;
+}
+
+/** Where the entity saved as (index, signature) is in the level now, or -1. */
+function findEntity(entities, index, signature, taken) {
+  if (entities[index] && !taken.has(index) && signatureOf(entities[index]) === signature) {
+    return index;
+  }
+  return entities.findIndex((e, i) => !taken.has(i) && signatureOf(e) === signature);
+}
 
 const WorldMemory = {
   /**
@@ -45,9 +71,13 @@ const WorldMemory = {
    * @param {Entity} entity
    * @param {string} puzzleId
    * @param {number} index - its index in the puzzle's `entities`
+   * @param {object} [data] - its entry there
    */
-  tagOrigin(entity, puzzleId, index) {
+  tagOrigin(entity, puzzleId, index, data = null) {
     entity.origin = { puzzleId, index };
+    if (!data) return;
+    if (!signatures.has(puzzleId)) signatures.set(puzzleId, new Map());
+    signatures.get(puzzleId).set(index, signatureOf(data));
   },
 
   /**
@@ -174,8 +204,74 @@ const WorldMemory = {
     }
   },
 
+  /**
+   * Everything remembered, the loaded areas as they are now included, as
+   * plain values (core/SaveGame).
+   * @param {Iterable<Area>} loadedAreas
+   */
+  save(loadedAreas) {
+    for (const area of loadedAreas) this.snapshot(area);
+    const signed = (puzzleId, index) => [index, (signatures.get(puzzleId) || new Map()).get(index)];
+    return {
+      opened: [...opened],
+      states: [...states].map(([id, here]) => [
+        id,
+        [...here].map(([index, state]) => [...signed(id, index), state]),
+      ]),
+      absorbed: [...absorbed].map(([id, taken]) => [id, [...taken].map((i) => signed(id, i))]),
+      released: [...released].map(([id, here]) => [id, [...here.values()]]),
+    };
+  },
+
+  /**
+   * Remember what `save` returned, before any area of the world is built.
+   * Each state goes to the entity it was saved for, wherever the level has it
+   * now; one no longer there is dropped. A creature that was TAKEN stays
+   * taken even if it was edited since (by its index): it is in a slot, or out
+   * elsewhere, and must not stand here too.
+   * @param {object} saved
+   * @param {Map<string, object>} puzzles - every puzzle it names, as it is now
+   */
+  restore(saved, puzzles) {
+    this.reset();
+    for (const key of saved.opened) opened.add(key);
+    for (const [id, taken] of saved.absorbed) {
+      const { entities } = puzzles.get(id);
+      const here = new Set();
+      for (const [index, signature] of taken) {
+        let at = findEntity(entities, index, signature, here);
+        if (at < 0 && entities[index] && entities[index].type === 'creature') at = index;
+        if (at >= 0) here.add(at);
+      }
+      absorbed.set(id, here);
+      signatures.set(id, new Map([...here].map((i) => [i, signatureOf(entities[i])])));
+    }
+    for (const [id, records] of saved.states) {
+      const { entities } = puzzles.get(id);
+      const here = new Map();
+      if (!signatures.has(id)) signatures.set(id, new Map());
+      for (const [index, signature, state] of records) {
+        const at = findEntity(entities, index, signature, here);
+        if (at >= 0) {
+          here.set(at, state);
+          signatures.get(id).set(at, signature);
+        }
+      }
+      states.set(id, here);
+    }
+    for (const [id, records] of saved.released) {
+      const here = new Map();
+      for (const state of records) {
+        here.set(nextKey, state);
+        nextKey += 1;
+      }
+      released.set(id, here);
+    }
+  },
+
   /** A new world: nothing has happened yet. */
   reset() {
+    signatures.clear();
     opened.clear();
     states.clear();
     absorbed.clear();

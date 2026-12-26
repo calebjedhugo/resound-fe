@@ -21,7 +21,8 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
+  overflow-y: auto;
   z-index: 1000;
   animation: fadeIn 0.3s ease-in;
 }
@@ -148,6 +149,22 @@ body {
   transform: translateY(0);
 }
 
+/* A short window: every entry still fits */
+@media (max-height: 820px) {
+  .menu-title {
+    font-size: 2.4rem;
+  }
+
+  .menu-subtitle {
+    margin-bottom: 1rem;
+  }
+
+  .menu-button {
+    padding: 0.55rem 2rem;
+    font-size: 1.05rem;
+  }
+}
+
 /* Scrollbar styling for puzzle list */
 .puzzle-container::-webkit-scrollbar {
   width: 8px;
@@ -165,4 +182,47 @@ body {
 
 .puzzle-container::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.5);
+}
+
+/* The bug report dialog (ui/BugReporter), over the pause menu */
+#bug-report {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 8, 14, 0.8);
+  color: white;
+}
+
+.bug-report-panel {
+  width: min(640px, 90vw);
+  max-height: 94vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px;
+  border-radius: 10px;
+  background: #1f2430;
+}
+
+.bug-report-panel img {
+  width: 100%;
+  max-height: 34vh;
+  object-fit: contain;
+}
+
+.bug-report-panel textarea {
+  width: 100%;
+  padding: 10px;
+  border-radius: 6px;
+  font: 16px/1.4 sans-serif;
+  resize: vertical;
+}
+
+.bug-report-buttons {
+  display: flex;
+  gap: 12px;
 }

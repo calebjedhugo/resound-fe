@@ -308,7 +308,7 @@ class PuzzleLoader {
       }
 
       if (entity) {
-        WorldMemory.tagOrigin(entity, puzzleData.id, index);
+        WorldMemory.tagOrigin(entity, puzzleData.id, index, entityData);
         if (saved && typeof entity.restoreState === 'function') entity.restoreState(saved);
         entityManager.add(entity);
       }

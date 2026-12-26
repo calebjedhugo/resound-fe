@@ -336,3 +336,53 @@ describe('vite.config.js', () => {
     expect(viteConfig.server.watch.ignored).toContain('**/data/**');
   });
 });
+
+describe('Bug reports', () => {
+  withTempServer();
+  const PIXELS = Buffer.from([1, 2, 3]);
+  const report = {
+    note: 'The gate stayed shut — I sang it twice',
+    screenshot: `data:image/png;base64,${PIXELS.toString('base64')}`,
+    snapshot: {
+      at: '2026-12-25T20:00:00.000Z',
+      errors: [],
+      world: {
+        areaId: 'meadow',
+        areaName: 'Meadow',
+        entryId: 'cavern',
+        beat: 12.5,
+        player: {
+          position: { x: 6, y: 1, z: 9 },
+          elevation: 0,
+          inventory: [{ spec: { song: [{ pitch: 'C4' }, [{ pitch: 'E4' }]] } }, null],
+        },
+      },
+    },
+  };
+
+  it('are written beside the database, words, picture and world', async () => {
+    const { request } = start();
+    const first = await request('POST', '/api/bug-reports', report);
+    const second = await request('POST', '/api/bug-reports', report);
+    expect(first.body.folder).toBe('2026-12-25T20-00-00-meadow');
+    expect(second.body.folder).not.toBe(first.body.folder);
+
+    const dir = path.join(tmp, 'data/bug-reports');
+    expect(fs.readdirSync(dir)).toHaveLength(2); // nothing half written left
+    const read = (name) => fs.readFileSync(path.join(dir, first.body.folder, name));
+    const text = read('report.md').toString();
+    expect(text).toContain('The gate stayed shut — I sang it twice');
+    expect(text).toContain('meadow, cell x 2.0, z 3.0');
+    expect(text).toContain('Holding: C4 E4');
+    expect(read('screenshot.png')).toEqual(PIXELS);
+    const back = await request('GET', `/api/bug-reports/${first.body.folder}/snapshot.json`);
+    expect(back.body).toEqual(report.snapshot);
+  });
+
+  it('that are no reports are refused, and none is read from outside', async () => {
+    const { request } = start();
+    expect((await request('POST', '/api/bug-reports', { note: 'x' })).status).toBe(500);
+    const outside = await request('GET', '/api/bug-reports/..%2f..%2fetc/snapshot.json');
+    expect(outside.status).toBe(404);
+  });
+});

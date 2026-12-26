@@ -12,6 +12,8 @@
  *   POST   /api/puzzles/<id>/revisions/<rev>/restore
  *                                               make it current; answers { ok, puzzle }
  *   GET    /api/sync                            the Pi backup's status (server/backupSync.js)
+ *   POST   /api/bug-reports                     write one beside the database (server/bugReports.js)
+ *   GET    /api/bug-reports/<folder>/snapshot.json
  *
  * Every committed change, and every commit another process (the CLI) makes
  * to the file, schedules a backup to the Pi. The store opens when the dev
@@ -21,6 +23,7 @@
 const path = require('path');
 const { openPuzzleStore, ID_PATTERN } = require('./puzzleStore');
 const { createBackupSync } = require('./backupSync');
+const { writeBugReport, readSnapshot } = require('./bugReports');
 
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_DB = path.join(ROOT, 'data/puzzles.db');
@@ -31,11 +34,9 @@ const EXTERNAL_CHECK_MS = 5000;
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let data = '';
-    req.on('data', (chunk) => {
-      data += chunk;
-    });
-    req.on('end', () => resolve(data));
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
 }
@@ -181,6 +182,23 @@ function puzzleStorePlugin({
       server.middlewares.use('/api/puzzles', async (req, res, next) => {
         try {
           await puzzlesApi(req, res, next);
+        } catch (err) {
+          send(res, 500, { error: err.message });
+        }
+      });
+
+      const reports = path.join(path.dirname(path.resolve(dbFile)), 'bug-reports');
+      server.middlewares.use('/api/bug-reports', async (req, res, next) => {
+        const [, folder] = req.url.match(/^\/([^/?]+)\/snapshot\.json$/) || [];
+        try {
+          if (req.method === 'POST') {
+            const name = await writeBugReport(reports, JSON.parse(await readBody(req)), ROOT);
+            send(res, 200, { ok: true, folder: name });
+          } else if (req.method === 'GET' && folder) {
+            const snapshot = readSnapshot(reports, folder);
+            if (snapshot) send(res, 200, JSON.parse(snapshot));
+            else send(res, 404, { error: `No report ${folder}` });
+          } else next();
         } catch (err) {
           send(res, 500, { error: err.message });
         }

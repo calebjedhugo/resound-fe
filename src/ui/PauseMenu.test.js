@@ -106,3 +106,22 @@ describe('the editor entry', () => {
     expect(onEditor).toHaveBeenCalled();
   });
 });
+
+it('starts over only when asked twice, and says how the save stands', () => {
+  menu.hide();
+  const onStartOver = jest.fn();
+  menu = new PauseMenu(null, null, null, null, '', { note: () => 'Saved', onStartOver });
+  menu.show();
+  expect(menu.element.textContent).toContain('Saved');
+  const button = [...menu.element.querySelectorAll('button')].find(
+    (b) => b.textContent === 'Start Over'
+  );
+  button.focus();
+  button.click();
+  expect(onStartOver).not.toHaveBeenCalled();
+  button.blur(); // moved away: it asks afresh
+  button.click();
+  expect(onStartOver).not.toHaveBeenCalled();
+  button.click();
+  expect(onStartOver).toHaveBeenCalledTimes(1);
+});

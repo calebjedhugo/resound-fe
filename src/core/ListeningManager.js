@@ -1,4 +1,5 @@
 import gameState from 'core/GameState';
+import EventLog from 'core/EventLog';
 import { isTiedOn } from 'core/noteBeats';
 
 // Notes heard within this many beats of the first note of a group sound
@@ -57,6 +58,7 @@ class ListeningManager {
    *   continuation is ignored by matching, see groupNotesByBeat)
    */
   static emitNote(noteEvent) {
+    EventLog.note(noteEvent);
     const sourceArea = noteEvent.sourceArea || gameState.activeArea;
     this.listeners.forEach((listener) => {
       if (!listener.onNoteCaptured) return;

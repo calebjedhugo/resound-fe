@@ -6,10 +6,14 @@ class MainMenu extends Menu {
    * @param {Function} onSelectPuzzle
    * @param {object} progressManager
    * @param {?Function} [onEditor] - dev builds: an "Editor" entry (editor mode)
+   * @param {function(): object[]} [listSaves] - saved worlds, last played
+   *   first (core/SaveGame): choosing one of them goes on from its save
    */
-  constructor(puzzles, onSelectPuzzle, progressManager, onEditor = null) {
+  constructor(puzzles, onSelectPuzzle, progressManager, onEditor = null, listSaves = () => []) {
     super('main-menu');
     this.onEditor = onEditor;
+    this.listSaves = listSaves;
+    this.savedIds = new Set();
     this.puzzles = puzzles;
     this.onSelectPuzzle = onSelectPuzzle;
     this.progressManager = progressManager;
@@ -29,6 +33,19 @@ class MainMenu extends Menu {
     subtitle.className = 'menu-subtitle';
     subtitle.textContent = 'A Musical Puzzle Game';
     this.element.appendChild(subtitle);
+
+    // The world last played, first: where the focus starts
+    const saves = this.listSaves();
+    this.savedIds = new Set(saves.map((save) => save.entryId));
+    if (saves.length > 0) {
+      const [{ entryId, entryName, areaId, areaName }] = saves;
+      const continueButton = document.createElement('button');
+      continueButton.className = 'menu-button';
+      const place = areaId === entryId ? '' : ` (in ${areaName})`;
+      continueButton.textContent = `Continue: ${entryName}${place}`;
+      continueButton.addEventListener('click', () => this.onSelectPuzzle(entryId));
+      this.element.appendChild(continueButton);
+    }
 
     // Puzzle list container
     const puzzleContainer = document.createElement('div');
@@ -90,7 +107,7 @@ class MainMenu extends Menu {
 
     const name = document.createElement('span');
     name.className = 'puzzle-name';
-    name.textContent = puzzle.name;
+    name.textContent = this.savedIds.has(puzzle.id) ? `${puzzle.name} (continue)` : puzzle.name;
 
     item.appendChild(name);
 

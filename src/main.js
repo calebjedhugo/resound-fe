@@ -31,6 +31,8 @@ import InputDevice from 'core/InputDevice';
 import ShaderPrewarm from 'core/ShaderPrewarm';
 import { beginFrame, updateSceneMatrices } from 'core/sceneMatrices';
 import HintMemory from 'core/HintMemory';
+import SaveGame from 'core/SaveGame';
+import EventLog from 'core/EventLog';
 import MenuState from 'states/MenuState';
 import PlayingState from 'states/PlayingState';
 import PausedState from 'states/PausedState';
@@ -78,6 +80,8 @@ scene.add(directionalLight);
 // fades over to this game's first frame
 const launch = playRequest(window.location.search);
 const inEditor = launch.fromEditor && editorFrame() !== null;
+// Dev builds: the bug reporter (ui/BugReporter), once loaded
+let bugReporter = null;
 // Back to Editor was chosen: the world holds still until the editor lets go
 let handedBack = false;
 
@@ -103,6 +107,7 @@ PortalManager.initialize(scene, (puzzle, arrivalGate) => {
   // A pole action under way completes at once: its creature belongs to the
   // area the player just left
   AbsorbManager.finishNow();
+  EventLog.add('cross', { to: puzzle && puzzle.id, gate: arrivalGate && arrivalGate.gateId });
   HintMemory.arm(puzzle && puzzle.teaches);
   keyHints.hideAll();
   releaseMarker.hideAll();
@@ -136,12 +141,23 @@ function afterNextPaint() {
 }
 
 // Game functions
+/** Every puzzle a saved world remembers something of, as it is now. */
+async function loadSavedPuzzles({ areaId, memory }) {
+  const ids = new Set([areaId]);
+  for (const part of [memory.states, memory.absorbed]) part.forEach(([id]) => ids.add(id));
+  const loaded = await Promise.all([...ids].map((id) => PuzzleLoader.load(id)));
+  return new Map([...ids].map((id, i) => [id, loaded[i]]));
+}
+
 /**
  * @param {string} puzzleId
  * @param {?Promise<object>} [pendingLoad] - the puzzle's load, if already
  *   under way (the boot fetches a deep-linked puzzle alongside the manifest)
+ * @param {object} [options]
+ * @param {?object} [options.saved] - go on with this saved world (core/SaveGame)
+ * @param {boolean} [options.keepSaves] - save this world as it is played
  */
-async function startPuzzle(puzzleId, pendingLoad = null) {
+async function startPuzzle(puzzleId, pendingLoad = null, { saved = null, keepSaves = false } = {}) {
   // The scrim goes up before anything loads, and is painted before the
   // heavy part (the area build, then the first frame's shader prewarm) can
   // block the page: it used to appear only after all of it (60-150 ms)
@@ -151,21 +167,44 @@ async function startPuzzle(puzzleId, pendingLoad = null) {
     // A world entry starts from the puzzle files as they are now (the editor
     // may have saved some since the last world loaded them)
     PuzzleLoader.clearCache();
-    const [puzzleData] = await Promise.all([pendingLoad || PuzzleLoader.load(puzzleId), painted]);
+    SaveGame.end();
+    EventLog.reset();
+    const [entryPuzzle, savedPuzzles] = await Promise.all([
+      pendingLoad || PuzzleLoader.load(puzzleId),
+      saved && loadSavedPuzzles(saved),
+      painted,
+    ]);
+    const puzzleData = saved ? savedPuzzles.get(saved.areaId) : entryPuzzle;
     AbsorbManager.reset(); // fresh world: the pole in hand
-    PortalManager.enterWorld(puzzleData);
+    PortalManager.enterWorld(puzzleData, saved, savedPuzzles);
     DeployManager.reset(); // fresh world: no phantom, no deployed gate
     calmStorm(); // ...and a calm sky: nothing of the last world's storm
     stateMachine.setState('PLAYING');
     // A world entry is a fresh playthrough: forget performed hints (doorway
     // crossings within it don't — each lesson happens once per playthrough).
     HintMemory.reset();
+    if (saved) saved.hints.forEach((hint) => HintMemory.retire(hint));
     HintMemory.arm(puzzleData.teaches);
     keyHints.hideAll();
     releaseMarker.hideAll();
+    if (keepSaves) SaveGame.begin(entryPuzzle);
     startGate.show(); // the world exists: a key/click may wake it now
   } catch (error) {
     console.error('Failed to load puzzle:', error);
+    if (saved) {
+      // Never stuck on a save that can't be loaded: it is kept aside
+      PortalManager.reset();
+      gameState.reset();
+      await startPuzzle(puzzleId, null, { keepSaves });
+      // (nothing loads at all, say with no server: the save stays)
+      if (gameState.mode !== 'PLAYING') return;
+      if (keepSaves) SaveGame.setAside(puzzleId);
+      showToast("Couldn't continue your saved game (it is kept aside): starting over", {
+        type: 'error',
+        duration: 9000,
+      });
+      return;
+    }
     // A partial build may have created areas/state — clean up before returning to menu
     PortalManager.reset();
     gameState.reset();
@@ -177,8 +216,34 @@ async function startPuzzle(puzzleId, pendingLoad = null) {
   }
 }
 
+/** Play a world: on from its save, or from its start. */
+function playPuzzle(puzzleId, pendingLoad = null) {
+  return startPuzzle(puzzleId, pendingLoad, { saved: SaveGame.load(puzzleId), keepSaves: true });
+}
+
+/** The world being played, again from its start (its save is kept aside). */
+function startOver() {
+  const { entryId } = SaveGame.capture();
+  SaveGame.end();
+  SaveGame.setAside(entryId);
+  PortalManager.reset();
+  DeployManager.reset();
+  gameState.reset();
+  endingOverlay.hide();
+  startPuzzle(entryId, null, { keepSaves: true });
+}
+
+/** What the pause menu says about the save. */
+function saveNote() {
+  if (!SaveGame.active) return 'Played from the editor: not saved';
+  return SaveGame.error
+    ? `This game could NOT be saved: ${SaveGame.error}`
+    : 'Your game is saved: you can close it and pick up here';
+}
+
 function pauseGame() {
   if (gameState.mode === 'PLAYING') {
+    SaveGame.save();
     stateMachine.setState('PAUSED');
   }
 }
@@ -190,6 +255,8 @@ function resumeGame() {
 }
 
 function exitToMenu() {
+  SaveGame.save();
+  SaveGame.end();
   PortalManager.reset();
   DeployManager.reset();
   gameState.reset();
@@ -210,12 +277,13 @@ async function nextPuzzle() {
   const nextUnsolved = ProgressManager.getNextUnsolvedPuzzle(puzzles);
 
   if (nextUnsolved) {
+    SaveGame.save();
     // Clear current puzzle (startPuzzle rebuilds the world from scratch)
     PortalManager.reset();
     gameState.reset();
 
     // Start next puzzle
-    await startPuzzle(nextUnsolved.id);
+    await playPuzzle(nextUnsolved.id);
   } else {
     // All puzzles complete - return to menu
     exitToMenu();
@@ -256,6 +324,7 @@ function update(deltaTime) {
     keyHints.update(deltaTime);
     releaseMarker.update(deltaTime);
     debugUI.update();
+    SaveGame.tick(deltaTime);
   }
   cameraModeBadge.update(gameState);
 }
@@ -295,6 +364,7 @@ function render() {
   });
   // The pole, over the main view only (never a door pass)
   AbsorbManager.render(renderer, camera);
+  if (bugReporter) bugReporter.afterRender(renderer);
 }
 
 const gameLoop = new GameLoop(update, render);
@@ -428,6 +498,7 @@ async function initializeGame() {
     window.addEventListener(
       'keydown',
       (event) => {
+        if (bugReporter && bugReporter.element) return; // (it sends the report)
         if (event.code === 'Enter' && (event.metaKey || event.ctrlKey)) {
           event.preventDefault();
           leaveForEditor();
@@ -455,9 +526,10 @@ async function initializeGame() {
   const devEditor = import.meta.env.DEV && !fromEditor;
   mainMenu = new MainMenu(
     puzzles,
-    startPuzzle,
+    playPuzzle,
     ProgressManager,
-    devEditor ? () => window.location.assign(editorUrl()) : null
+    devEditor ? () => window.location.assign(editorUrl()) : null,
+    () => SaveGame.list()
   );
   // Launched from the editor: its pause menu leads back there, on the level
   // the editor played
@@ -468,12 +540,21 @@ async function initializeGame() {
         editorUrl(gameState.currentPuzzle ? gameState.currentPuzzle.id : null)
       );
   }
+  if (import.meta.env.DEV) {
+    const { default: BugReporter } = await import('ui/BugReporter');
+    bugReporter = new BugReporter({ pause: pauseGame, resume: resumeGame });
+  }
   pauseMenu = new PauseMenu(
     resumeGame,
     exitToMenu,
     nextPuzzle,
     onBackToEditor,
-    devEditor ? 'Editor' : 'Back to Editor'
+    devEditor ? 'Editor' : 'Back to Editor',
+    {
+      note: saveNote,
+      onStartOver: fromEditor ? null : startOver,
+      onReportBug: bugReporter ? () => bugReporter.open() : null,
+    }
   );
 
   // Register states
@@ -487,7 +568,9 @@ async function initializeGame() {
   const listed = Boolean(requestedPuzzle) && puzzles.some((p) => p.id === requestedPuzzle);
   if (listed) {
     await editorLanded;
-    await startPuzzle(requestedPuzzle, requestedLoad);
+    // The editor's Play tests the level from its spawn, and saves nothing
+    if (fromEditor) await startPuzzle(requestedPuzzle, requestedLoad);
+    else await playPuzzle(requestedPuzzle, requestedLoad);
   }
   if (inEditor && gameState.mode !== 'PLAYING') {
     // The editor's level, or nothing: it says why and takes its view back
@@ -501,9 +584,11 @@ async function initializeGame() {
     return;
   }
   if (gameState.mode !== 'PLAYING' && puzzles.length > 0) {
-    // No menu at boot: wake up in the world. The first manifest entry is the
-    // intro level; the menu remains reachable through Esc → Exit to Menu.
-    await startPuzzle(puzzles[0].id);
+    // No menu at boot: wake up in the world — the one last played, where it
+    // was left, or the first manifest entry, the intro level. The menu
+    // remains reachable through Esc → Main Menu.
+    const [last] = SaveGame.list().filter((s) => puzzles.some((p) => p.id === s.entryId));
+    await playPuzzle(last ? last.entryId : puzzles[0].id);
   }
   if (gameState.mode !== 'PLAYING') {
     // Nothing loadable (empty manifest or load failure) — fall back to menu.
@@ -516,6 +601,11 @@ async function initializeGame() {
   window.addEventListener('keydown', handleKeyDown);
   Gamepad.initialize();
   InputDevice.initialize();
+  // Closed, reloaded or put away: saved as it stands
+  window.addEventListener('pagehide', () => SaveGame.save());
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) SaveGame.save();
+  });
 
   // Start game loop
   gameLoop.start();
@@ -660,6 +750,9 @@ if (import.meta.env.DEV) {
       startGate.hide();
       return gameState.currentPuzzle && gameState.currentPuzzle.id;
     },
+    // Go on from a saved world or a bug report's `world` (nothing is saved)
+    resume: (saved) => startPuzzle(saved.entryId, null, { saved }),
+    SaveGame,
     startGate,
     keyHints,
     DeployManager,
