@@ -13,6 +13,7 @@ import { midiOf } from 'core/pitch';
 import isSounding, { rangeOf } from 'core/sounding';
 import { worldNow, worldTempo } from 'core/worldTime';
 import NotationDisplay from 'ui/NotationDisplay';
+import { onsetKey } from 'ui/noteLights';
 import Entity from 'entities/Entity';
 import { bindAreaLight, createGateMaterial } from 'entities/EntityLook';
 
@@ -329,12 +330,37 @@ class Gate extends Entity {
       if (this.capturedNotes.length > 0) this.capturedNotes = [];
       this._inProgress = false;
       this._fade = 0;
+      this._lightNotes(deltaTime);
       return;
     }
 
     if (this.mode === 'chord') this._judgeChord();
     else this._judgePerformance();
     this._updateFade(deltaTime);
+    this._lightNotes(deltaTime);
+  }
+
+  /**
+   * The notes it has right so far turn green on its staff: a chord gate's
+   * while it hears them, a timed gate's as each is sung, till a wrong note
+   * or a lapse ends the take. Solved, all of them, until it shuts. (A face
+   * that is always open was never solved.)
+   */
+  _lightNotes(deltaTime = 0.016) {
+    let isLit = null;
+    if (this.alwaysOpen) return;
+    if (this.isOpen) isLit = () => true;
+    else if (this.mode === 'chord') isLit = ({ midi }) => this._heardNow.has(midi);
+    else if (this._inProgress && this._rightSoFar) {
+      if (this._litFrom !== this._rightSoFar) {
+        this._litFrom = this._rightSoFar;
+        this._litKeys = new Set(
+          this._rightSoFar.flatMap(({ beat, heard }) => heard.map((n) => onsetKey(beat, n.pitch)))
+        );
+      }
+      isLit = ({ key }) => this._litKeys.has(key);
+    }
+    this.notationDisplay.lightNotes(isLit, deltaTime);
   }
 
   /**

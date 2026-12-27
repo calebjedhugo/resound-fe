@@ -446,6 +446,22 @@ class InstancedBufferAttribute {
   }
 }
 
+class BufferAttribute {
+  constructor(array, itemSize) {
+    this.array = array;
+    this.itemSize = itemSize;
+  }
+
+  getW(index) {
+    return this.array[index * this.itemSize + 3];
+  }
+
+  setW(index, w) {
+    this.array[index * this.itemSize + 3] = w;
+    return this;
+  }
+}
+
 class Float32BufferAttribute {
   constructor(array, itemSize) {
     this.array = array;
@@ -759,6 +775,7 @@ module.exports = {
   ConeGeometry: Geometry,
   RingGeometry,
   BufferGeometry,
+  BufferAttribute,
   Float32BufferAttribute,
   InstancedBufferAttribute,
   Material,

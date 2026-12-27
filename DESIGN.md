@@ -353,6 +353,21 @@ automated playtesters can observe them.)
   one note or one chord (poc-jam's B5 jammer, poc-pull's C5) ended as late
   as it started and still drifted ~10 ms a loop (0.47 beat late by beat
   811); now its note is cut short instead.
+- **Right notes turn green** (ruled 2026-12-27 — the designer: "make the solved
+  notes on the gate green to show the player what they have right so far"; a
+  player without a trained ear had only "wrong" and "all done"). On a gate's
+  own staff, at both faces of a door:
+  - **Chord gate**: a note is green while the gate hears it, and fades when
+    its voice leaves or is taken. A wrong voice changes no green note.
+  - **Timed gate**: notes turn green one by one as they are sung in time; a
+    wrong note or a lapse clears them.
+  - **Solved**: all green until the gate shuts. A face that is always open
+    was never solved and never lights.
+  - Green INK and a glow, so it reads by brightness too. It confirms only what
+    was brought to the gate; it never says which creature to fetch.
+  - All green and still shut = a wrong voice is in its ear too. Nothing marks
+    that beyond the usual red flash (offered: a red edge while it lasts; the
+    designer chose the green notes only, 2026-12-27).
 - **A gate stays OPEN UNTIL ONE OF ITS KEYS IS TAKEN** (ruled 2026-12-24 —
   the designer: "A creature can never come through a door it is being used to
   open"; "Yes, all gates". It replaces "open while its song loops", 2026-11-25,

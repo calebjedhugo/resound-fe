@@ -200,9 +200,14 @@ describe('Every look gameplay can show is compiled behind the start gate', () =>
         this.onload();
       }
     };
-    jest
-      .spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockReturnValue({ clearRect() {}, drawImage() {} });
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      ...{ clearRect() {}, drawImage() {}, save() {}, restore() {}, scale() {} },
+      ...{ translate() {}, fill() {}, stroke() {} },
+    });
+    global.Path2D = class {
+      addPath() {}
+    };
+    global.DOMMatrix = class {};
     URL.createObjectURL = () => 'blob:staff';
     URL.revokeObjectURL = () => {};
   });
@@ -213,6 +218,8 @@ describe('Every look gameplay can show is compiled behind the start gate', () =>
     delete global.fetch;
     global.Image = savedImage;
     jest.restoreAllMocks();
+    delete global.Path2D;
+    delete global.DOMMatrix;
     delete URL.createObjectURL;
     delete URL.revokeObjectURL;
   });
@@ -244,6 +251,16 @@ describe('Every look gameplay can show is compiled behind the start gate', () =>
     expect(planesOf(entity).every((plane) => plane.material.map)).toBe(true);
     expect(coldPrograms(entity.mesh)).toEqual([]);
     entity.dispose();
+  });
+
+  it('a staff with a note lit green', () => {
+    const gate = new Gate({ x: 0, y: 0, z: 0 }, staffSong('F#4'));
+    const [plane] = planesOf(gate);
+    gate.notationDisplay.lightNotes(() => true, 0.016);
+
+    expect(plane.children[0].visible).toBe(true);
+    expect(coldPrograms(gate.mesh)).toEqual([]);
+    gate.dispose();
   });
 
   it('a staff fading as the eye nears its plane', () => {

@@ -132,24 +132,25 @@ class SongMatcher {
    * buildTimeline rule (a rest, or a tie to a pitch that isn't there, ends
    * it; a continuation with nothing to continue sounds as a fresh note).
    * @param {Array|Object} requiredSong - Flat array or { voices: [...] }
+   * @param {(note: object, beat: number) => void} [visit] - told of every
+   *   written note in order, tied-on ones too, with the beat it was STRUCK at
    * @returns {{onsets: Array<{beat: number, notes: Array}>, totalBeats: number}}
    *   onsets sorted by beat (each note: { pitch, length, dotted?,
    *   durationBeats } — durationBeats the whole held length); totalBeats
    *   spans trailing rests/sustains
    */
-  static targetTimeline(requiredSong) {
+  static targetTimeline(requiredSong, visit = null) {
     const byBeat = new Map();
     const addOnset = (beat, note) => {
-      const key = Math.round(beat * 1e6) / 1e6;
-      if (!byBeat.has(key)) byBeat.set(key, { beat: key, notes: [] });
+      if (!byBeat.has(beat)) byBeat.set(beat, { beat, notes: [] });
       const out = { pitch: note.pitch, length: note.length, durationBeats: soundingBeats(note) };
       if (note.dotted) out.dotted = note.dotted;
-      byBeat.get(key).notes.push(out);
+      byBeat.get(beat).notes.push(out);
       return out;
     };
     const walkSequence = (entries) => {
       let clock = 0;
-      // sounding pitch -> the onset note a tie is holding on (a tie holds
+      // sounding pitch -> the onset a tie is holding on (a tie holds
       // across an enharmonic respelling: G#4 tied into Ab4 is one sound)
       let open = new Map();
       for (const entry of entries || []) {
@@ -162,11 +163,14 @@ class SongMatcher {
           const key = soundingKey(n.pitch);
           const holding = isTiedOn(n) ? open.get(key) : null;
           if (holding) {
-            holding.durationBeats += soundingBeats(n);
+            holding.onset.durationBeats += soundingBeats(n);
             if (n.tie === 'continue') held.set(key, holding);
+            if (visit) visit(n, holding.beat);
           } else {
-            const onset = addOnset(clock, n);
-            if (n.tie === 'start' || n.tie === 'continue') held.set(key, onset);
+            const beat = Math.round(clock * 1e6) / 1e6;
+            const onset = addOnset(beat, n);
+            if (n.tie === 'start' || n.tie === 'continue') held.set(key, { onset, beat });
+            if (visit) visit(n, beat);
           }
         }
         // A tie reaches only the next entry; a rest (nothing pitched) ends all

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { NotationRenderer } from 'resound-notation/NotationRenderer';
 import noteBeats from 'core/noteBeats';
 import layOutStaves from 'ui/staffLayout';
+import NoteLights, { drawShapes, readHeads } from 'ui/noteLights';
 
 // Engraved staves, SHARED: every display of the same staff (same song, same
 // render parameters) shows ONE texture. Engraving is the bulk of building an
@@ -147,6 +148,18 @@ const STAFF_HALO_COLOUR = 'rgba(226, 231, 242, 0.9)';
 const STAFF_HALO_BLUR = 0.014;
 const STAFF_HALO_PASSES = 4;
 
+/** Where this staff's noteheads are, for the displays that light them. */
+function findHeads(engraving, svg, input, viewBox) {
+  try {
+    const heads = readHeads(svg, input);
+    drawShapes(svg);
+    engraving.heads = heads;
+    engraving.viewBox = viewBox;
+  } catch (e) {
+    // The staff shows all the same; its notes just never light
+  }
+}
+
 /**
  * Engrave a staff: render the song to SVG, then (asynchronously, once the
  * SVG has loaded as an image) rasterize it onto a canvas texture and hand
@@ -172,9 +185,8 @@ function engrave(engraving, input, width) {
 
     // Mirror the SVG's intrinsic aspect ratio onto the texture canvas so
     // nothing is squashed.
-    const [, , vbWidth, vbHeight] = (svg.getAttribute('viewBox') || '0 0 400 150')
-      .split(/\s+/)
-      .map(Number);
+    const viewBox = (svg.getAttribute('viewBox') || '0 0 400 150').split(/\s+/).map(Number);
+    const [, , vbWidth, vbHeight] = viewBox;
     const canvasWidth = vbWidth > 500 ? 1024 : 512;
     const canvasHeight = Math.max(64, Math.round(canvasWidth * (vbHeight / vbWidth)));
 
@@ -226,6 +238,7 @@ function engrave(engraving, input, width) {
         engraving.texture = new THREE.CanvasTexture(canvas);
         engraving.texture.needsUpdate = true;
         engraving.aspect = canvasHeight / canvasWidth;
+        findHeads(engraving, svg, input, viewBox);
         pendingUploads.add(engraving.texture);
         scheduleUpload();
         for (const display of engraving.waiting) display._showEngraving(engraving);
@@ -376,6 +389,11 @@ function hideFadedPlanes(scene, camera) {
     if (drawable && mesh.visible && !(mesh._notationOpacity > 0 && planeFade(mesh, camera) > 0)) {
       mesh.material.visible = false;
       fadedOut.push(mesh);
+      // (the green notes lying on it, if any: NoteLights)
+      for (const lights of mesh.children) {
+        lights.material.visible = false;
+        fadedOut.push(lights);
+      }
     }
   }
 }
@@ -429,6 +447,7 @@ class NotationDisplay {
     this.keySignature = keySignature;
     this.meshes = [];
     this._engraving = null; // the shared staff texture this display shows
+    this._lights = null; // its green notes, from the first one lit
 
     this._createMeshes();
     this._renderTexture();
@@ -482,14 +501,17 @@ class NotationDisplay {
     return renderInput(this);
   }
 
+  _layouts() {
+    return this.entityType === 'gate'
+      ? NotationDisplay.GATE_LAYOUT
+      : NotationDisplay.FOUNTAIN_LAYOUT;
+  }
+
   /**
    * Create PlaneGeometry meshes positioned around the entity surface.
    */
   _createMeshes() {
-    const layouts =
-      this.entityType === 'gate' ? NotationDisplay.GATE_LAYOUT : NotationDisplay.FOUNTAIN_LAYOUT;
-
-    for (const layout of layouts) {
+    for (const layout of this._layouts()) {
       const geometry = planeGeometry(layout.width, layout.height);
       const material = new THREE.MeshBasicMaterial({
         transparent: true,
@@ -569,6 +591,27 @@ class NotationDisplay {
   }
 
   /**
+   * Light the notes that are right so far (called every frame; they ease in
+   * and out). A staff that never lights a note builds nothing for it.
+   * @param {?(head: {midi: number, key: string}) => boolean} isLit - null: none
+   * @param {number} deltaTime - seconds
+   */
+  lightNotes(isLit, deltaTime) {
+    if (!this._lights) {
+      if (!isLit || !this._engraving || !this._engraving.heads) return;
+      if (!this._engraving.heads.some(isLit)) return;
+      this._lights = new NoteLights(this.meshes, this._layouts()[0], this._engraving);
+      this._lights.meshes.forEach((mesh, i) => {
+        const plane = this.meshes[i];
+        mesh.onBeforeRender = (renderer, scene, camera) => {
+          mesh.material.opacity = plane._notationOpacity * planeFade(plane, camera);
+        };
+      });
+    }
+    this._lights.update(isLit || (() => false), deltaTime);
+  }
+
+  /**
    * Hide all notation meshes (e.g., when entity is activated).
    */
   hide() {
@@ -592,6 +635,8 @@ class NotationDisplay {
    * released here and freed only with its last display.
    */
   dispose() {
+    if (this._lights) this._lights.dispose();
+    this._lights = null;
     for (const mesh of this.meshes) {
       livePlanes.delete(mesh);
       if (mesh.material) mesh.material.dispose();

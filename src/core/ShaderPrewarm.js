@@ -35,6 +35,7 @@ import CreatureLook from 'entities/CreatureLook';
 import { standInMaterials as poleStandIns, sparkStandIn } from 'entities/PoleLook';
 import { createSky, standInMaterials } from 'entities/EnvironmentLook';
 import { createSeamMaterial, standInMaterials as entityStandIns } from 'entities/EntityLook';
+import { noteLightStandIn } from 'ui/noteLights';
 import { NO_CLIP_PLANES, createSceneTarget, showStoredTexels } from 'core/passContext';
 
 const SPAN = 1e4;
@@ -100,6 +101,8 @@ function setup(mainScene) {
     new THREE.MeshBasicMaterial({ map: new THREE.Texture(), transparent: true, depthWrite: false }),
   ];
   for (const material of looks) standIns.add(new THREE.Mesh(box, material));
+  // Its notes lit green (a gate hearing them right)
+  standIns.add(noteLightStandIn());
   // The pole (entities/PoleLook: its own scene, lit like the world, drawn
   // in the main view's context), in the very materials it draws with
   const pole = poleStandIns();

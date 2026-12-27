@@ -102,7 +102,9 @@ function groupNear(groups, used, beat) {
  *   more). 'in-progress' = a
  *   correct performance is UNDERWAY (every onset due so far matches, nothing
  *   extra, the trailing silence hasn't elapsed yet) — used by play-to-pass
- *   gates to open AS the song is performed. 'mismatch' = a wrong note just
+ *   gates to open AS the song is performed; `listener._rightSoFar` is then
+ *   the song's onsets heard so far, `{ beat, heard: notes }` each (of the
+ *   performance furthest along; null on any other verdict). 'mismatch' = a wrong note just
  *   landed and no alignment survives (flash feedback at once — ruled
  *   2026-07-16). false = nothing to judge.
  */
@@ -183,6 +185,7 @@ function turnAt(horizon, beat) {
  * to the verdict's next turn.
  */
 function judge(listener, tempo, nowMs, horizon) {
+  listener._rightSoFar = null;
   const msPerBeat = 60000 / tempo;
   const groups = ListeningManager.groupNotesByBeat(
     listener.capturedNotes,
@@ -219,6 +222,7 @@ function judge(listener, tempo, nowMs, horizon) {
     // Every target onset due so far must have a matching heard group
     let aligned = judgeable;
     const used = new Set();
+    const right = [];
     if (aligned) {
       for (const onset of timeline.onsets) {
         const want = anchorBeat + onset.beat;
@@ -248,6 +252,7 @@ function judge(listener, tempo, nowMs, horizon) {
           // still land (their sources sound a frame or two apart). Still
           // in progress — the fade never flickers on a correct chord.
           used.add(group);
+          right.push({ beat: onset.beat, heard: group.notes });
           turnAt(horizon, group.beat + CHORD_SPREAD_BEATS);
           break;
         }
@@ -256,6 +261,7 @@ function judge(listener, tempo, nowMs, horizon) {
           break;
         }
         used.add(group);
+        right.push({ beat: onset.beat, heard: group.notes });
       }
     }
     if (aligned) {
@@ -289,9 +295,13 @@ function judge(listener, tempo, nowMs, horizon) {
             lastNoteMs,
             singers,
           };
+          listener._rightSoFar = null;
           return true;
         }
         inProgress = true; // could still complete — don't report a miss yet
+        if (!listener._rightSoFar || right.length > listener._rightSoFar.length) {
+          listener._rightSoFar = right;
+        }
       }
     }
   }

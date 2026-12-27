@@ -83,6 +83,7 @@ export function programKey(object) {
   const flags = [
     material.defines && `defines=${JSON.stringify(material.defines)}`,
     material.map && 'map',
+    material.vertexColors === true && 'vertex-colours',
     material.transparent === false && material.blending === THREE.NormalBlending && 'opaque',
     material.side === THREE.DoubleSide && 'double-sided',
     material.side === THREE.BackSide && 'back-sided',
