@@ -545,6 +545,12 @@ async function initializeGame() {
   if (import.meta.env.DEV) {
     const { default: BugReporter } = await import('ui/BugReporter');
     bugReporter = new BugReporter({ pause: pauseGame, resume: resumeGame });
+    // The dev server keeps the last save (data/live-save.json), to stand where
+    // the player does: from now on, and the one this window opens on
+    SaveGame.onSaved = (text) =>
+      fetch('/api/live-save', { method: 'POST', body: text }).catch(() => {});
+    const [lastPlayed] = SaveGame.list();
+    if (lastPlayed) SaveGame.onSaved(JSON.stringify(lastPlayed));
   }
   pauseMenu = new PauseMenu(
     resumeGame,

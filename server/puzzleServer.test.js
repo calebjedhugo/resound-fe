@@ -379,6 +379,15 @@ describe('Bug reports', () => {
     expect(back.body).toEqual(report.snapshot);
   });
 
+  it('the game being played is kept as last saved; anything else is refused', async () => {
+    const { request } = start();
+    expect((await request('GET', '/api/live-save')).status).toBe(404);
+    await request('POST', '/api/live-save', { entryId: 'meadow', beat: 1 });
+    await request('POST', '/api/live-save', { entryId: 'meadow', beat: 2 });
+    expect((await request('POST', '/api/live-save', { beat: 3 })).status).toBe(500);
+    expect((await request('GET', '/api/live-save')).body).toEqual({ entryId: 'meadow', beat: 2 });
+  });
+
   it('that are no reports are refused, and none is read from outside', async () => {
     const { request } = start();
     expect((await request('POST', '/api/bug-reports', { note: 'x' })).status).toBe(500);

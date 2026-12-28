@@ -44,6 +44,8 @@ class SaveGame {
     this._recent = [];
     /** The last write failed (storage full or blocked): its message, or null. */
     this.error = null;
+    /** Dev builds: handed each save's text too (main.js). */
+    this.onSaved = null;
   }
 
   /** Save the world just entered, from now on, as `puzzle`'s. */
@@ -125,6 +127,7 @@ class SaveGame {
     this._recent.push(text);
     if (this._recent.length > RECENT_KEPT) this._recent.shift();
     this._sinceSave = 0;
+    if (this.onSaved) this.onSaved(text);
     try {
       localStorage.setItem(PREFIX + this._entry.id, text);
       this.error = null;

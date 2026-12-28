@@ -14,12 +14,15 @@
  *   GET    /api/sync                            the Pi backup's status (server/backupSync.js)
  *   POST   /api/bug-reports                     write one beside the database (server/bugReports.js)
  *   GET    /api/bug-reports/<folder>/snapshot.json
+ *   POST   /api/live-save                       the game being played, as last saved:
+ *   GET    /api/live-save                       data/live-save.json (to stand where the player does)
  *
  * Every committed change, and every commit another process (the CLI) makes
  * to the file, schedules a backup to the Pi. The store opens when the dev
  * server starts (never for `vite build`) and closes with it; Vite restarts
  * the server when its config changes, and each start backs up once.
  */
+const fs = require('fs');
 const path = require('path');
 const { openPuzzleStore, ID_PATTERN } = require('./puzzleStore');
 const { createBackupSync } = require('./backupSync');
@@ -198,6 +201,25 @@ function puzzleStorePlugin({
             const snapshot = readSnapshot(reports, folder);
             if (snapshot) send(res, 200, JSON.parse(snapshot));
             else send(res, 404, { error: `No report ${folder}` });
+          } else next();
+        } catch (err) {
+          send(res, 500, { error: err.message });
+        }
+      });
+
+      const liveSave = path.join(path.dirname(path.resolve(dbFile)), 'live-save.json');
+      server.middlewares.use('/api/live-save', async (req, res, next) => {
+        try {
+          if (req.method === 'POST') {
+            const text = await readBody(req);
+            if (!JSON.parse(text).entryId) throw new Error('Not a saved game');
+            fs.writeFileSync(`${liveSave}.partial`, text);
+            fs.renameSync(`${liveSave}.partial`, liveSave);
+            send(res, 200, { ok: true });
+          } else if (req.method === 'GET') {
+            if (fs.existsSync(liveSave)) {
+              send(res, 200, JSON.parse(fs.readFileSync(liveSave, 'utf8')));
+            } else send(res, 404, { error: 'No game saved yet' });
           } else next();
         } catch (err) {
           send(res, 500, { error: err.message });

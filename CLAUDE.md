@@ -149,6 +149,11 @@ AudioContexts and two instrument registries.
 - Choosing a level with a save continues it; Start Over (pause menu) sets the
   save aside (`resound-save-aside:<id>`). **The editor's Play never saves**;
   nor does `__resoundDebug.enter`
+- **To stand where the designer stands now**: `data/live-save.json` (`GET
+  /api/live-save`), the last save of the game he plays, copied there by dev
+  builds (`SaveGame.onSaved`, main.js). COPY it, then in an isolated, muted
+  page: `SaveGame.onSaved = null; SaveGame.end()` (else that page's saves
+  replace it) and `__resoundDebug.resume(save)`. Never drive his own window
 - **Bug reports: read `data/bug-reports/<when>-<area>/`** (git-ignored;
   `report.md` = his words + where, `snapshot.json`, `screenshot.png`). Written
   by the dev server (`server/bugReports.js`) from the pause menu's Report Bug
