@@ -54,7 +54,10 @@ export const PUSH_CLEARANCE = 1e-6;
 // crossing commits (world units, inset from the cell edge). Hysteresis:
 // jitter on the cell boundary must never flicker the world back and forth —
 // committing needs a real step in, and re-arming needs a full step out.
-export const DOORWAY_COMMIT_DEPTH = 0.3;
+// It is the player's whole body in the cell: any sooner and the crossing has
+// to throw them forward to fit them in (a jolt, 2026-12-27). (A hair less, so
+// a body sliding along the doorway's jamb still commits.)
+export const DOORWAY_COMMIT_DEPTH = PLAYER_COLLISION_RADIUS - 0.005;
 
 // Deceleration factor applied each physics pass (0-1)
 // Lower = faster deceleration. Applied as: velocity *= factor

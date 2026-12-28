@@ -125,6 +125,20 @@ describe('The side of a doorway the player came in by', () => {
     expect(draws.passes.map((p) => p.scene)).toContain(PortalManager.getArea('near').scene);
   });
 
+  it('is crossed at walking pace: no frame moves them further than a step', async () => {
+    await standBefore();
+    ctx.holdKey('w');
+    let was = offsetZ();
+    let longest = 0;
+    while (areaId() === 'near' || offsetZ() > 0) {
+      await ctx.tick(16); // eslint-disable-line no-await-in-loop
+      longest = Math.max(longest, was - offsetZ()); // (both doors stand at z 5)
+      was = offsetZ();
+    }
+    ctx.releaseKey('w');
+    expect(longest).toBeLessThan(0.064 + 0.02);
+  });
+
   it('takes them back when they step out by it, wall or no wall', async () => {
     await standBefore();
     await walk('w', 400);
@@ -310,6 +324,24 @@ describe('A door seen through a door', () => {
     await jest.runAllTimersAsync();
     const [again] = PortalManager.getArea('third').entityManager.getByType('creature');
     expect(again.position.x).toBeCloseTo(creature.position.x);
+  });
+
+  it('goes on showing while the live area that replaces it is built: no gap at the crossing', async () => {
+    await standBefore();
+    await sceneryLoads();
+    ctx.holdKey('w');
+    while (areaId() === 'near') await ctx.tick(16); // eslint-disable-line no-await-in-loop
+    ctx.releaseKey('w');
+
+    // The frame of the crossing: third is a neighbour now, and not built yet
+    PortalManager.renderPortals(renderer(), eye());
+    const seen = PortalManager.getArea('third') || PortalManager._scenery.get('third');
+    expect(seen).toBeTruthy();
+    expect(shownPanels(gateOf(gameState.activeArea, 'e')).length).toBeGreaterThan(0);
+
+    await jest.runAllTimersAsync();
+    expect(PortalManager.getArea('third').scenery).toBe(false);
+    expect(PortalManager._scenery.has('third')).toBe(false);
   });
 
   it('is not built while the door before it is shut', async () => {

@@ -78,10 +78,12 @@ const SEAM_SLACK = 0.02;
 // In a doorway they came through, the player is back in the area they left
 // once a step would bring them this close to the side they came in by: their
 // body still clear of whatever stands behind it...
-const DOORWAY_BACK_DEPTH = PLAYER_COLLISION_RADIUS + 0.03;
+const DOORWAY_BACK_DEPTH = PLAYER_COLLISION_RADIUS + 0.005;
 // ...and through again once this far in from it. (A crossing lands them
-// PLAYER_COLLISION_RADIUS + 0.05 in at least: apart, so the edge of a step
+// PLAYER_COLLISION_RADIUS + LANDING_CLEARANCE in at least: apart, so the edge of a step
 // never flickers the world.)
+// How far clear of the destination cell's sides a crossing leaves the body
+const LANDING_CLEARANCE = 0.01;
 const DOORWAY_GO_ON_DEPTH = PLAYER_COLLISION_RADIUS + 0.25;
 
 const NO_FACES = new Set();
@@ -1982,7 +1984,12 @@ class PortalManager {
         area.dispose();
       }
     }
-    for (const id of [...this._scenery.keys()]) if (!inSight.has(id)) this._dropScenery(id);
+    // (One whose area is a neighbour now shows until the live one is built,
+    // which replaces it: _addArea. Dropped here, its door showed nothing for
+    // as long as that took: a flash at the crossing, 2026-12-27)
+    for (const id of [...this._scenery.keys()]) {
+      if (!inSight.has(id) && !wanted.has(id)) this._dropScenery(id);
+    }
     this._retargetViews();
 
     for (const gate of this._linkedGates) {
@@ -2488,13 +2495,14 @@ class PortalManager {
     }
 
     // Preserve the player's offset within the doorway cell — but CLAMP it so
-    // their body lands fully inside the destination cell. The commit fires
-    // with the body's trailing edge still poking out of the cell
-    // (commit depth 0.3 < collision radius 0.4); if a wall sits flush behind
-    // the partner (e.g. a door on a grid-edge row against the perimeter),
-    // an unclamped offset wedges the player into it — and the per-frame walk
-    // step is smaller than the overlap, so they can never escape.
-    const maxOffset = WORLD_SCALE / 2 - PLAYER_COLLISION_RADIUS - 0.05;
+    // their body lands fully inside the destination cell: if a wall sits
+    // flush behind the partner (e.g. a door on a grid-edge row against the
+    // perimeter), an unclamped offset wedges the player into it — and the
+    // per-frame walk step is smaller than the overlap, so they can never
+    // escape. The commit waits until the body is in the cell
+    // (DOORWAY_COMMIT_DEPTH), so this moves them by a hair at most: when it
+    // fired earlier, the clamp threw them forward two steps in one frame.
+    const maxOffset = WORLD_SCALE / 2 - PLAYER_COLLISION_RADIUS - LANDING_CLEARANCE;
     const clamp = (v) => Math.max(-maxOffset, Math.min(maxOffset, v));
     let offset = {
       x: clamp(gameState.player.position.x - gate.position.x),
