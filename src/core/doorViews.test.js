@@ -353,14 +353,23 @@ describe('A world left behind', () => {
   v8.setFlagsFromString('--expose-gc');
   const collectGarbage = vm.runInNewContext('gc');
 
-  /** Is `ref`'s object gone after a full collection? */
+  /**
+   * Is `ref`'s object gone after a full collection? One pass can miss what
+   * the next frees (seen under a full run's load, 2026-12-27); what is truly
+   * held survives them all.
+   */
   async function collected(ref) {
-    // A WeakRef holds on to its object until the job that made it ends
-    await new Promise((resolve) => {
-      realSetImmediate(resolve);
-    });
-    collectGarbage();
-    return ref.deref() === undefined;
+    for (let pass = 0; pass < 3; pass += 1) {
+      // A WeakRef holds on to its object until the job that made it (or last
+      // read it) ends
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => {
+        realSetImmediate(resolve);
+      });
+      collectGarbage();
+      if (ref.deref() === undefined) return true;
+    }
+    return false;
   }
 
   /** A few frames in a world with its doors open: a weak hold on it. */
