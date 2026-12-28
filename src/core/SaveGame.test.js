@@ -137,11 +137,10 @@ describe('A world saved and entered again', () => {
     await enter('save-a');
     // The pole takes C4 (AbsorbManager's part of it)
     const taken = singing('C4');
-    gameState.player.inventory = [
-      { id: 'creature_1', spec: taken.toSpec(), colour: [1, 0, 0], css: 'red' },
-      null,
-    ];
-    gameState.player.activeSlot = 1;
+    const inSlot = { id: 'creature_1', spec: taken.toSpec(), colour: [1, 0, 0], css: 'red' };
+    // (an older save's strip: it could hold empty slots)
+    gameState.player.inventory = [null, inSlot, null];
+    gameState.player.activeSlot = 2;
     WorldMemory.absorb(taken);
     taken.area.entityManager.remove(taken.id);
     singing('G4').position.z -= 3;
@@ -154,9 +153,9 @@ describe('A world saved and entered again', () => {
 
     expect(saved.areaId).toBe('save-b');
     expect(gameState.currentPuzzle.id).toBe('save-b');
-    expect(gameState.player.inventory).toHaveLength(2);
+    expect(gameState.player.inventory).toHaveLength(1);
     expect(gameState.player.inventory[0].spec.song).toEqual([C4]);
-    expect(gameState.player.activeSlot).toBe(1);
+    expect(gameState.player.activeSlot).toBe(0);
     expect(saved.hints).toContain('move');
     await PortalManager.teleportToWaystone({ puzzleId: 'save-a', position: AT(1, 1) });
     expect(singing('C4')).toBeUndefined(); // in the strip, never also here

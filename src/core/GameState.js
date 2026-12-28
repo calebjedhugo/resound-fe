@@ -32,11 +32,10 @@ class GameState {
       position: { x: 0, y: EYE_HEIGHT, z: 0 },
       rotation: { x: 0, y: 0 },
       elevation: 0,
-      // The TAPE: a growable strip of slots, each holding one absorbed
-      // creature (core/Tape.js, core/AbsorbManager) or null. Boots with ONE
-      // slot; ArrowRight past a filled last slot appends the next.
-      inventory: [null],
-      activeSlot: 0, // The cursor: R absorbs into it, Space releases from it
+      // The creatures carried, a slot each and no empty ones (core/Tape,
+      // core/AbsorbManager)
+      inventory: [],
+      activeSlot: 0, // The cursor: the one Space releases (0 with none)
     };
 
     this.input = {
@@ -135,7 +134,7 @@ class GameState {
     this.player.position = { x: 0, y: EYE_HEIGHT, z: 0 };
     this.player.rotation = { x: 0, y: 0 };
     this.player.elevation = 0;
-    this.player.inventory = [null];
+    this.player.inventory = [];
     this.player.activeSlot = 0;
     this.absorb = { inRange: [] };
     this.activeWaystone = null;

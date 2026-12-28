@@ -117,7 +117,7 @@ const dispatchKeyboardActions = (event) => {
       }
       break;
     case 'ArrowRight':
-      // Tape cursor right; on a filled last slot this appends a new one
+      // Tape cursor right
       if (acting) {
         Tape.right();
       }

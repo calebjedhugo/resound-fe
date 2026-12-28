@@ -416,12 +416,15 @@ class PortalManager {
   /** The player as a saved world left them (core/SaveGame). */
   // eslint-disable-next-line class-methods-use-this
   _placeSavedPlayer({ player, activeWaystone }) {
+    // (saves from before 2026-12-27 may hold empty slots: they are dropped)
+    const carried = player.inventory.filter(Boolean);
+    const before = player.inventory.slice(0, player.activeSlot).filter(Boolean).length;
     Object.assign(gameState.player, {
       position: { ...player.position },
       elevation: player.elevation,
-      activeSlot: player.activeSlot,
+      activeSlot: Math.max(0, Math.min(before, carried.length - 1)),
       // Ids of their own: this session's takes count from 1 again
-      inventory: player.inventory.map((held, i) => held && { ...held, id: `saved_${i}` }),
+      inventory: carried.map((held, i) => ({ ...held, id: `saved_${i}` })),
     });
     gameState.activeWaystone = activeWaystone;
     // The same view, whatever the mouse adds to it now

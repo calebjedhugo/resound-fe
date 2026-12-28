@@ -78,12 +78,8 @@ class DebugUI {
       const isActive = index === gameState.player.activeSlot;
       const prefix = isActive ? '&gt; ' : '  ';
 
-      if (slot && slot.spec) {
-        const songPreview = this.formatSong(slot.spec.song).substring(0, 40);
-        html += `${prefix}Slot ${index + 1}: ${songPreview}...<br/>`;
-      } else {
-        html += `${prefix}Slot ${index + 1}: [empty]<br/>`;
-      }
+      const songPreview = this.formatSong(slot.spec.song).substring(0, 40);
+      html += `${prefix}Slot ${index + 1}: ${songPreview}...<br/>`;
     });
 
     // Show nearby entities

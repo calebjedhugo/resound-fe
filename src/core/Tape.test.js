@@ -1,65 +1,44 @@
 /**
- * Tape tests — the dynamic slot strip (ruled 2026-07-11; slots hold absorbed
- * creatures since 2026-11-23).
- *
- * Behaviors under test: the tape boots with one slot and grows via
- * ArrowRight on a FILLED last slot (progressive disclosure, capped). Where
- * an absorb lands (slotForAbsorb) is covered through the pole itself, in
- * AbsorbManager.test.
+ * Tape tests — the slot strip: exactly the creatures carried, a slot each
+ * (ruled 2026-12-27). What an absorb and a release do to it is covered
+ * through the pole itself, in AbsorbManager.test.
  */
 import gameState from 'core/GameState';
 import Tape from 'core/Tape';
-import { TAPE_SLOT_CAP } from 'core/constants';
 
-const take = (pitch) => ({
-  id: `held_${pitch}_${Math.random()}`,
-  spec: { song: [{ pitch, length: '1/1' }] },
-});
+const held = (pitch) => ({ id: pitch, spec: { song: [{ pitch, length: '1/1' }] } });
+const pitches = () => gameState.player.inventory.map(({ id }) => id);
 
 beforeEach(() => {
   gameState.reset();
 });
 
-describe('cursor movement and growth', () => {
-  it('boots with a single slot and a cursor on it', () => {
-    expect(gameState.player.inventory).toEqual([null]);
-    expect(gameState.player.activeSlot).toBe(0);
-  });
-
-  it('does not grow past an EMPTY last slot (progressive disclosure)', () => {
+describe('The slot strip', () => {
+  it('starts with no slot, and the arrows make none', () => {
     Tape.right();
-    expect(gameState.player.inventory).toHaveLength(1);
+    Tape.left();
+    expect(gameState.player.inventory).toEqual([]);
     expect(gameState.player.activeSlot).toBe(0);
   });
 
-  it('grows by one when the last slot is filled and the cursor moves right', () => {
-    gameState.player.inventory[0] = take('C4');
+  it('the arrows move the cursor among what is carried, stopping at the ends', () => {
+    ['C4', 'E4'].forEach((pitch) => Tape.add(held(pitch)));
+    expect(gameState.player.activeSlot).toBe(1);
     Tape.right();
-    expect(gameState.player.inventory).toHaveLength(2);
-    expect(gameState.player.inventory[1]).toBeNull();
     expect(gameState.player.activeSlot).toBe(1);
-  });
-
-  it('moves within the tape without growing when not on the last slot', () => {
-    gameState.player.inventory[0] = take('C4');
-    Tape.right(); // grow to 2, cursor on 1
-    Tape.left(); // back to 0
-    expect(gameState.player.activeSlot).toBe(0);
-    Tape.right(); // just moves — slot 1 already exists
-    expect(gameState.player.inventory).toHaveLength(2);
-    expect(gameState.player.activeSlot).toBe(1);
-  });
-
-  it('does not move left past the first slot', () => {
+    expect(pitches()).toEqual(['C4', 'E4']);
+    Tape.left();
     Tape.left();
     expect(gameState.player.activeSlot).toBe(0);
   });
 
-  it('respects the slot cap', () => {
-    for (let i = 0; i < TAPE_SLOT_CAP + 5; i += 1) {
-      gameState.player.inventory[gameState.player.activeSlot] = take('C4');
-      Tape.right();
-    }
-    expect(gameState.player.inventory).toHaveLength(TAPE_SLOT_CAP);
+  it('letting out the last in the row leaves the cursor on the one before, the only one, none', () => {
+    ['C4', 'E4'].forEach((pitch) => Tape.add(held(pitch)));
+    Tape.removeActive();
+    expect(pitches()).toEqual(['C4']);
+    expect(gameState.player.activeSlot).toBe(0);
+    Tape.removeActive();
+    expect(pitches()).toEqual([]);
+    expect(gameState.player.activeSlot).toBe(0);
   });
 });

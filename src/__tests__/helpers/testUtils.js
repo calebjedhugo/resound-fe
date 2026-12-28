@@ -567,22 +567,24 @@ function createTestContext(options = {}) {
     },
 
     /**
-     * Put a creature spec straight into a slot (test setup; null empties
-     * it). The tape is a dynamic array — grow it (with empty slots) to reach
-     * the requested index.
+     * Put a creature spec straight into the strip (test setup): in place of
+     * the one in that slot, or in the next new slot. The cursor stays.
      */
     setInventorySlot(slot, spec) {
-      while (gameState.player.inventory.length <= slot) {
-        gameState.player.inventory.push(null);
-      }
-      gameState.player.inventory[slot] = spec
-        ? {
-            id: `test_${slot}_${Math.random()}`,
-            spec,
-            colour: [1, 1, 1],
-            css: 'rgb(255, 255, 255)',
-          }
-        : null;
+      const { inventory } = gameState.player;
+      if (slot > inventory.length) throw new Error(`Slot ${slot}: no gaps in the strip`);
+      inventory[slot] = {
+        id: `test_${slot}_${Math.random()}`,
+        spec,
+        colour: [1, 1, 1],
+        css: 'rgb(255, 255, 255)',
+      };
+    },
+
+    /** Carry nothing (test setup). */
+    emptyInventory() {
+      gameState.player.inventory = [];
+      gameState.player.activeSlot = 0;
     },
 
     /**
@@ -783,7 +785,7 @@ function createTestContext(options = {}) {
       return {
         beat: gameState.musicalClock?.getCurrentBeat() || 0,
         playerPosition: { ...gameState.player.position },
-        inventory: gameState.player.inventory.map((item) => (item ? item.spec.song : null)),
+        inventory: gameState.player.inventory.map((item) => item.spec.song),
         activeSlot: gameState.player.activeSlot,
         pole: AbsorbManager.kind,
         creaturesInRange: gameState.absorb.inRange.length,

@@ -50,7 +50,7 @@ const onsetsOf = (creature) =>
 const untilConnected = () => ctx.tick((POLE_TIMES.extend + 0.05) * 1000);
 
 describe('Absorbing a creature (R)', () => {
-  it('takes the creature in reach into the empty cursor slot', async () => {
+  it('takes the creature in reach into a slot of its own', async () => {
     ctx.loadPuzzle('recording-basic'); // a C4 creature 3 away (reach 5)
     await ctx.tick(16);
 
@@ -62,7 +62,7 @@ describe('Absorbing a creature (R)', () => {
     expect(flashes).toEqual([]);
   });
 
-  it('with a creature already in the cursor slot, makes a new slot for it at the end', async () => {
+  it('carrying some already, makes a new slot for it at the end', async () => {
     ctx.loadPuzzle('recording-basic');
     ctx.setInventorySlot(0, { ...SPEC, song: [{ pitch: 'G4', length: '1/4' }] });
     await ctx.tick(16);
@@ -76,7 +76,7 @@ describe('Absorbing a creature (R)', () => {
     expect(ctx.getActiveSlot()).toBe(1);
   });
 
-  it('is refused (grey flash) when the strip is full and the cursor slot taken', async () => {
+  it('is refused (grey flash) when the strip is full', async () => {
     ctx.loadPuzzle('recording-basic');
     for (let i = 0; i < TAPE_SLOT_CAP; i += 1) ctx.setInventorySlot(i, SPEC);
     ctx.setActiveSlot(0);
@@ -290,7 +290,7 @@ describe('The pole takes only a creature in front of the player, in sight', () =
           creatureAt(6, 0, 3),
         ],
       });
-      ctx.setInventorySlot(0, null);
+      ctx.emptyInventory();
       face((step * Math.PI * 2) / 24);
       // eslint-disable-next-line no-await-in-loop
       const { promised, taken } = await pressR();
@@ -755,12 +755,27 @@ describe('Releasing a creature (Space)', () => {
 
     ctx.pressKey('space');
     await ctx.tick(100);
-    ctx.pressKey('arrowright');
     ctx.pressKey('space');
     await ctx.finishPole();
 
     expect(ctx.getCreatures()).toHaveLength(1);
-    expect(ctx.getInventorySlot(1)).not.toBeNull();
+    expect(gameState.player.inventory).toHaveLength(1);
+  });
+
+  it('its slot goes with it, and the cursor rests on the next creature carried', async () => {
+    ctx.loadPuzzle('playback-basic');
+    ['C4', 'E4', 'G4'].forEach((pitch, i) =>
+      ctx.setInventorySlot(i, { ...SPEC, song: [{ pitch, length: '1/4' }] })
+    );
+    ctx.setActiveSlot(1);
+    await ctx.tick(16);
+
+    ctx.pressKey('space');
+    await ctx.finishPole();
+
+    const carried = gameState.player.inventory.map(({ spec }) => spec.song[0].pitch);
+    expect(carried).toEqual(['C4', 'G4']);
+    expect(ctx.getActiveSlot()).toBe(1);
   });
 });
 
@@ -826,7 +841,7 @@ describe('A released creature sings its first note on the beat it is let out', (
 
   it('its schedule starts again from that beat, whatever beat it sang on before', async () => {
     // Absorbed singing on beats 0, 4, 8...; let out on beat 10
-    ctx.setInventorySlot(0, null);
+    ctx.emptyInventory();
     ctx.loadPuzzle('recording-basic');
     face(0); // facing it
     await ctx.tick(16);

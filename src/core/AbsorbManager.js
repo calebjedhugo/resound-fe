@@ -3,14 +3,13 @@
  * playback; DESIGN.md "The inventory holds CREATURES").
  *
  *  - R ABSORBS: the nearest absorbable creature (active area, within its
- *    absorbRange — the old recording rule) goes into the cursor slot, or,
- *    with a creature already there, into a new slot at the end of the strip
- *    (core/Tape.slotForAbsorb). Nothing in reach, or a full strip: the grey
+ *    absorbRange — the old recording rule) goes into a new slot at the end
+ *    of the strip (core/Tape.add). Nothing in reach, or a full strip: the grey
  *    slot flash, nothing happens.
  *  - Space RELEASES the cursor slot's creature RELEASE_DISTANCE ahead along
  *    the effective camera heading, on walkable floor of the player's own
- *    layer where its body fits (releaseSpot). An empty slot or no such spot:
- *    the grey flash. The slot is empty after.
+ *    layer where its body fits (releaseSpot). Nothing held or no such
+ *    spot: the grey flash. Its slot goes with it.
  * One pole action at a time: R and Space during one are ignored.
  *
  * The pole never goes through a GATE, open or closed, plain or linked, and
@@ -348,7 +347,7 @@ class AbsorbManager {
     AudioPrewarm.prepareNow(creature.instrument, creature.song, gameState.musicalClock?.tempo);
     WorldMemory.release(creature, area.id);
     noteRelease(creature, area, creature.drone ? creature.nextSingBeat : firstSingBeat);
-    inventory[activeSlot] = null;
+    Tape.removeActive();
     for (let i = 0; i < 3; i += 1) this._colour[i] = held.colour[i];
     this._contactOn(creature, this._tip);
     creature.look.setSuck(1, this._tip);
@@ -584,8 +583,7 @@ class AbsorbManager {
     const { creature } = action;
     const inWorld = creature.area && creature.area.entityManager.get(creature.id) === creature;
     if (!inWorld || creature.held) return false;
-    const slot = Tape.slotForAbsorb(action.pastCap);
-    if (slot < 0) return false;
+    if (!Tape.hasRoom() && !action.pastCap) return false;
     this._colourOf(creature, this._colour);
     const spec = creature.toSpec();
     // No timed gate that heard it, nor its door's other face, flashes for its
@@ -598,12 +596,12 @@ class AbsorbManager {
       }
     }
     creature.hold();
-    gameState.player.inventory[slot] = {
+    Tape.add({
       id: `creature_${nextSlotId}`,
       spec,
       colour: [...this._colour],
       css: cssOf(this._colour),
-    };
+    });
     nextSlotId += 1;
     WorldMemory.absorb(creature);
     HintMemory.retire('record'); // the absorb lesson (puzzle id "record")

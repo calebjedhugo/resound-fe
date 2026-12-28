@@ -7,10 +7,7 @@ export const WORLD_SCALE = 3;
 // range, ruled 2026-11-23 — R absorbs where it used to record)
 export const ABSORB_RANGE_PERCENTAGE = 0.5;
 
-// The slot TAPE (ruled 2026-07-11; holds CREATURES since 2026-11-23): slots
-// appear one at a time (ArrowRight past a filled last slot appends a new
-// empty one, and absorbing with the cursor on a held creature appends one
-// for the new creature), up to the cap. No per-slot delete.
+// How many creatures the player can carry, a slot each (core/Tape)
 export const TAPE_SLOT_CAP = 16;
 
 // Creature movement constants

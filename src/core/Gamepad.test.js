@@ -191,8 +191,9 @@ describe("A controller's buttons are the keys they stand for", () => {
     DeployManager.reset();
   });
 
-  it('L1 and R1 move the tape cursor (R1 on a filled last slot adds one)', () => {
+  it('L1 and R1 move the slot cursor', () => {
     ctx.setInventorySlot(0, { song: [{ pitch: 'C4', length: '1/4' }] });
+    ctx.setInventorySlot(1, { song: [{ pitch: 'E4', length: '1/4' }] });
     const pad = connectPad();
 
     press(pad, R1);

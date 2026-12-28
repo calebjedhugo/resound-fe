@@ -1,3 +1,4 @@
+/** @jest-environment jsdom */
 import gameState from 'core/GameState';
 import InventoryUI from 'ui/InventoryUI';
 
@@ -9,7 +10,7 @@ describe('InventoryUI: a held creature shows its song note count', () => {
   let ui;
 
   beforeEach(() => {
-    gameState.player.inventory = [null];
+    gameState.player.inventory = [];
     gameState.player.activeSlot = 0;
     ui = new InventoryUI();
   });
@@ -39,10 +40,26 @@ describe('InventoryUI: a held creature shows its song note count', () => {
     expect(shownCount()).toBe('2');
   });
 
-  it('an all-rest song shows 0, an empty slot nothing', () => {
+  it('an all-rest song shows 0', () => {
     hold([rest, rest]);
     expect(shownCount()).toBe('0');
-    gameState.player.inventory[0] = null;
-    expect(shownCount()).toBe('');
+  });
+
+  it('there is a slot for each creature carried and no other; one let out takes its own', () => {
+    const held = (id, song) => ({ id, spec: { song }, colour: [1, 1, 1], css: '#fff' });
+    const counts = () => {
+      ui.update();
+      return [...ui.inventoryContainer.children].map((slot) => slot.countEl.textContent);
+    };
+    expect(counts()).toEqual([]);
+    const [one, two, three] = [held('a', [C4]), held('b', [C4, E4]), held('c', [C4, E4, C4])];
+    gameState.player.inventory = [one, two, three];
+    expect(counts()).toEqual(['1', '2', '3']);
+    const last = ui.inventoryContainer.children[2];
+    gameState.player.inventory = [one, three];
+    expect(counts()).toEqual(['1', '3']);
+    expect(ui.inventoryContainer.children[1]).toBe(last); // moved up, not made again
+    gameState.player.inventory = [];
+    expect(counts()).toEqual([]);
   });
 });

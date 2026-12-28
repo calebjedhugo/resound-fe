@@ -26,11 +26,8 @@ automated playtesters can observe them.)
   - **R / Square absorbs** a creature the pole reaches — the old recording
     rule (active area, real distance ≤ `audibleRange × 0.5`, never through a
     door — since 2026-11-28 never through ANY gate) AND, since the rulings
-    below, only one IN FRONT of the player and IN SIGHT; of those, the best centred, then the nearest — into the CURSOR
-    slot. If the cursor slot already holds
-    a creature, it goes into a NEW slot at the end of the strip and the
-    cursor follows ("If there is already a creature in the slot, simply make
-    a new one"; an empty last slot is reused). Refused with the grey slot
+    below, only one IN FRONT of the player and IN SIGHT; of those, the best centred, then the nearest — into a new slot at
+    the end of the strip, the cursor on it. Refused with the grey slot
     flash when nothing is in reach or the strip is full (16). Plain presses:
     no tap/hold.
   - **Space / Cross releases** the cursor slot's creature 2.5 units ahead
@@ -39,14 +36,21 @@ automated playtesters can observe them.)
     fountain, waystone, ramp, cliff edge or off the grid, nor into another
     body, nor anywhere the player can't SEE it land (past a wall's corner),
     nor past ANY gate (the same pole line as absorbing). Bad spot or
-    empty slot: grey flash. The slot is empty after.
+    nothing carried: grey flash.
+  - **The strip is what the player carries, a slot each** (ruled 2026-12-27 —
+    the designer: "the inventory slots need to shrink down to what the player
+    is carrying ... Grabbing a creature should just make a new slot"). It
+    starts with none; there is never an empty slot, and nothing the player
+    does makes one. A creature let out takes its slot with it, and the cursor
+    rests on the next one carried (after the last, the one before). ←/→ only
+    choose which one Space lets out.
   - **The release marker** (asked 2026-11-25: "let the player know when
     deployment is possible and feedback for a failed deployment";
     `ui/ReleaseMarker`): while the cursor slot holds a creature, a ring the
     size of its body lies on the floor where Space would let it out — in
     its colour with a dot at the centre when the spot is good, dim red
     with no dot when it isn't; a press refused there flares it red and
-    swells it once. Hidden with an empty slot and while the pole works.
+    swells it once. Hidden with nothing carried and while the pole works.
     Unlike the release HINT it never retires.
   - **A slot's number counts the notes heard**: single notes and chords,
     never rests, never a note only tied on from the one before.
@@ -440,7 +444,7 @@ automated playtesters can observe them.)
   it, nothing else in the world does, and the pole can't take it.
 
 - **(SUPERSEDED 2026-11-23 by "The inventory holds CREATURES" above: the
-  strip, its cursor and → growth stand; R records, Space performs the tape
+  strip and its cursor stand (→ growth went 2026-12-27); R records, Space performs the tape
   and the cleanser's wipe do not. Kept for history.) The inventory is a
   TAPE, and Space performs all of it** (ruled
   2026-07-11, superseding the 2026-07-10 queue-on-Space chaining — its

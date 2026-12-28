@@ -35,8 +35,8 @@ import { makeGlyphCanvas, makeGlyphElement } from 'ui/glyphCanvas';
  *              "g again to cancel" included: retires only when a deployed
  *              pad is removed or walked through (DeployManager retires it).
  *
- *   cursor   - "◄ ►" over the slot strip while two or more slots hold a
- *              creature: which one Space lets out is the player's to choose.
+ *   cursor   - "◄ ►" over the slot strip while two or more creatures
+ *              are carried: which one Space lets out is the player's to choose.
  *              No lesson of a puzzle's: it shows wherever that first
  *              happens, and retires on the first press that moves the
  *              cursor (core/Tape)
@@ -276,11 +276,9 @@ class KeyHints {
   }
 
   _updateCursor() {
-    let held = 0;
-    if (!HintMemory.isPerformed('cursor') && !AbsorbManager.busy) {
-      for (const slot of gameState.player.inventory) if (slot) held += 1;
-    }
-    this.cursorEl.style.opacity = held > 1 ? '1' : '0';
+    const choice = gameState.player.inventory.length > 1;
+    const due = choice && !HintMemory.isPerformed('cursor') && !AbsorbManager.busy;
+    this.cursorEl.style.opacity = due ? '1' : '0';
   }
 
   _updateDeploy() {

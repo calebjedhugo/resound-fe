@@ -189,7 +189,7 @@ describe('Taking a key closes its gate', () => {
     expect(gate._missing).toHaveLength(2);
     expect(gate._missing[0]).toBe(gate._missing[1]);
     const putBack = async (at) => {
-      gameState.player.activeSlot = gameState.player.inventory.findIndex(Boolean);
+      gameState.player.activeSlot = 0;
       standBy(at, 0, 1);
       await press(() => AbsorbManager.release());
       await runMs(2500);
