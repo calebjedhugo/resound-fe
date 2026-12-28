@@ -1,14 +1,23 @@
 /**
- * The notes of a staff that are RIGHT SO FAR, lit green on it (DESIGN.md
- * "Right notes turn green"). The staff's texture is shared by every display
- * of that staff, so nothing is ever drawn into it: a display that has lit a
- * note lays green noteheads of its own over its planes, one draw per plane.
+ * What a gate hears, on its staff (DESIGN.md "Right notes turn green, wrong
+ * ones show red"): the notes that are RIGHT SO FAR lit green, and each WRONG
+ * one written in red where it would stand. The staff's texture is shared by
+ * every display of that staff, so nothing is ever drawn into it: a display
+ * lays noteheads of its own over its planes, one draw per plane and colour.
  *
- * Display only. What is right is the gate's to say (Gate._lightNotes).
+ * Display only. What is right or wrong is the gate's to say
+ * (Gate._lightNotes).
  */
 import * as THREE from 'three';
+import { NotationRenderer } from 'resound-notation/NotationRenderer';
+import { getKeySignature } from 'resound-notation/lib/keySignatures';
+import { CLEF_CONSTANTS, pitchToStaffY } from 'resound-notation/lib/notePositions';
 import SongMatcher from 'core/SongMatcher';
-import { midiOf } from 'core/pitch';
+import { midiOf, parsePitch } from 'core/pitch';
+
+// The room a notehead and an accidental take up (viewBox units, half sizes)
+const HEAD_BOX = { halfWidth: 14, halfHeight: 9 };
+const SIGN_BOX = { halfWidth: 10, halfHeight: 26 };
 
 /** One note of a song: when it is struck, and what it sounds as. */
 export const onsetKey = (beat, pitch) => `${beat}|${midiOf(pitch)}`;
@@ -42,7 +51,7 @@ const shapeOf = (head) => {
  * way lights none ([]), never a wrong one.
  * @param {SVGElement} svg - the renderer's drawing
  * @param {{voices: Array<{notes: Array}>}} input - what it was given
- * @returns {Array<{x, y, midi, key, shape}>} x, y in viewBox units
+ * @returns {Array<{x, y, beat, midi, key, shape, system}>} x, y in viewBox units
  */
 export function readHeads(svg, input) {
   const drawn = input.voices.map(() => []);
@@ -62,76 +71,137 @@ export function readHeads(svg, input) {
     struck.forEach(({ note, beat }, i) => {
       heads.push({
         ...offsetIn(svg, drawn[v][i]),
+        beat,
         midi: midiOf(note.pitch),
         key: onsetKey(beat, note.pitch),
         shape: shapeOf(drawn[v][i]),
+        system: drawn[v][i].closest('[data-system-index]').getAttribute('data-system-index'),
       });
     });
   }
   return heads;
 }
 
-// --- The green noteheads ----------------------------------------------------
+/**
+ * What a note written in later must fit in with: the staves (each voice's
+ * clef and height) and what stands on them, as boxes (viewBox units).
+ */
+export function readStaves(svg) {
+  const staves = [...svg.querySelectorAll('[data-clef]')]
+    .map((group) => ({
+      system: group.getAttribute('data-system-index'),
+      clef: group.getAttribute('data-clef'),
+      y: offsetIn(svg, group).y,
+    }))
+    .filter(({ clef }) => clef in CLEF_CONSTANTS); // (a voice of rests has none)
+  const signs = [...svg.querySelectorAll('.accidental')].filter(
+    (sign) => !sign.closest('.key-signature')
+  );
+  const taken = [
+    ...signs.map((sign) => ({ ...offsetIn(svg, sign), ...SIGN_BOX })),
+    ...[...svg.querySelectorAll('.time-signature')].map((time) => {
+      const { x, y } = offsetIn(svg, time);
+      return { x, y: y + 50, halfWidth: 20, halfHeight: 40 };
+    }),
+  ];
+  return { staves, taken };
+}
 
-// One small texture for the whole game: a cell per notehead shape, drawn
-// from the engraving's own glyph the first time a staff shows that shape
-const SHAPES = ['black', 'half', 'whole'];
-const CELL = { width: 80, height: 64 }; // viewBox units (a staff space is 20)
+// --- The ink ----------------------------------------------------------------
+
+// One texture for the whole game, a cell per thing drawn: the noteheads in
+// green, and in red with the accidentals and the ledger line a wrong note may
+// need. The glyphs are the engraver's own, from a staff that shows them all.
+const HEADS = ['black', 'half', 'whole'];
+const SIGNS = { '#': 'sharp', b: 'flat', '': 'natural', '##': 'doubleSharp', bb: 'doubleFlat' };
+const CELLS = [
+  ...HEADS.map((shape) => `right-${shape}`),
+  ...HEADS.map((shape) => `wrong-${shape}`),
+  ...Object.values(SIGNS),
+  'ledger',
+];
+const PROBE = [
+  { pitch: 'G4', length: '1/1' },
+  { pitch: 'G4', length: '1/2' },
+  ...['G4', 'C#5', 'Bb4', 'F4', 'C##5', 'Abb4'].map((pitch) => ({ pitch, length: '1/4' })),
+];
+const CELL = { width: 80, height: 96 }; // viewBox units (a staff space is 20)
 const CELL_SCALE = 2; // texels per unit
-const INK = '#0b9a4a';
-const GLOW = 'rgba(40, 255, 140, 0.95)';
+const RIGHT = { ink: '#0b9a4a', glow: 'rgba(40, 255, 140, 0.95)' };
+const WRONG = { ink: '#e01b32', glow: 'rgba(255, 70, 80, 0.95)' };
 const GLOW_BLUR = 13; // units
 const GLOW_PASSES = 3;
-const EDGE = 3; // how much wider than the black head it covers (units)
+const EDGE = 3; // how much wider than a black head its colour covers (units)
+const LEDGER = { halfWidth: 20, thickness: 4 };
 
-let atlas = null; // { texture, ctx, drawn: Set of shapes }
+let ink = null; // the texture
 
-function getAtlas() {
-  if (!atlas) {
-    const canvas = document.createElement('canvas');
-    canvas.width = CELL.width * SHAPES.length * CELL_SCALE;
-    canvas.height = CELL.height * CELL_SCALE;
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    atlas = { texture, ctx: canvas.getContext('2d'), drawn: new Set() };
+/** An engraved glyph (or a sign made of two) as a path about its own origin. */
+function glyphPath(svg, element) {
+  const path = new Path2D();
+  const uses = element.matches('use') ? [element] : [...element.querySelectorAll('use')];
+  for (const use of uses) {
+    const { x } = use === element ? { x: 0 } : offsetIn(element, use);
+    const glyph = svg.querySelector(use.getAttribute('href'));
+    const [dx, dy, sx, sy] = glyph
+      .getAttribute('transform')
+      .match(/-?[\d.]+/g)
+      .map(Number);
+    path.addPath(new Path2D(glyph.getAttribute('d')), new DOMMatrix([sx, 0, 0, sy, x + dx, dy]));
   }
-  return atlas;
+  return path;
 }
 
-/** Draw into the atlas the shapes of `svg`'s heads it doesn't hold yet. */
-export function drawShapes(svg) {
-  const { texture, ctx, drawn } = getAtlas();
-  for (const head of svg.querySelectorAll('.note-head')) {
-    const shape = shapeOf(head);
-    if (!drawn.has(shape)) {
-      const glyph = svg.querySelector(head.getAttribute('href'));
-      const [dx, dy, sx, sy] = glyph
-        .getAttribute('transform')
-        .match(/-?[\d.]+/g)
-        .map(Number);
-      const path = new Path2D();
-      path.addPath(new Path2D(glyph.getAttribute('d')), new DOMMatrix([sx, 0, 0, sy, dx, dy]));
-      ctx.save();
-      ctx.scale(CELL_SCALE, CELL_SCALE);
-      ctx.translate(CELL.width * (SHAPES.indexOf(shape) + 0.5), CELL.height / 2);
-      ctx.fillStyle = INK;
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = EDGE;
-      ctx.shadowColor = GLOW;
-      ctx.shadowBlur = GLOW_BLUR * CELL_SCALE; // (a shadow ignores the scale)
-      for (let i = 0; i < GLOW_PASSES; i += 1) {
-        ctx.fill(path, glyph.getAttribute('fill-rule') || 'nonzero');
-      }
-      ctx.shadowColor = 'transparent';
-      ctx.stroke(path);
-      ctx.restore();
-      drawn.add(shape);
-      texture.needsUpdate = true;
-    }
-  }
+function drawCell(ctx, name, path, { ink: colour, glow }) {
+  ctx.save();
+  ctx.scale(CELL_SCALE, CELL_SCALE);
+  ctx.translate(CELL.width * (CELLS.indexOf(name) + 0.5), CELL.height / 2);
+  ctx.fillStyle = colour;
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = EDGE;
+  ctx.shadowColor = glow;
+  ctx.shadowBlur = GLOW_BLUR * CELL_SCALE; // (a shadow ignores the scale)
+  for (let i = 0; i < GLOW_PASSES; i += 1) ctx.fill(path, 'evenodd');
+  ctx.shadowColor = 'transparent';
+  ctx.stroke(path);
+  ctx.restore();
 }
 
-function lightMaterial(map) {
+/**
+ * The ink, drawn on first use. main.js asks for it at boot, so no note lit
+ * mid-game waits for it.
+ */
+export function noteInk() {
+  if (ink) return ink;
+  const canvas = document.createElement('canvas');
+  canvas.width = CELL.width * CELLS.length * CELL_SCALE;
+  canvas.height = CELL.height * CELL_SCALE;
+  const ctx = canvas.getContext('2d');
+  const svg = new NotationRenderer({
+    container: document.createElement('div'),
+    width: 2000,
+  }).render({ keySignature: 'G', voices: [{ id: 'v0', clef: 'treble', notes: PROBE }] });
+  for (const shape of HEADS) {
+    const head = [...svg.querySelectorAll('.note-head')].find((h) => shapeOf(h) === shape);
+    const path = glyphPath(svg, head);
+    drawCell(ctx, `right-${shape}`, path, RIGHT);
+    drawCell(ctx, `wrong-${shape}`, path, WRONG);
+  }
+  for (const sign of Object.values(SIGNS)) {
+    drawCell(ctx, sign, glyphPath(svg, svg.querySelector(`.accidental.${sign}`)), WRONG);
+  }
+  const line = new Path2D();
+  const { halfWidth, thickness } = LEDGER;
+  line.rect(-halfWidth, -thickness / 2, 2 * halfWidth, thickness);
+  drawCell(ctx, 'ledger', line, { ...WRONG, glow: 'transparent' });
+  ink = new THREE.CanvasTexture(canvas);
+  ink.colorSpace = THREE.SRGBColorSpace;
+  return ink;
+}
+
+// --- Laying it over the staff -----------------------------------------------
+
+function inkMaterial(map) {
   return new THREE.MeshBasicMaterial({
     map,
     transparent: true,
@@ -140,98 +210,236 @@ function lightMaterial(map) {
   });
 }
 
-/** A quad per notehead, in the staff plane's own coordinates; all unlit. */
-function lightGeometry(heads, [left, top, boxWidth, boxHeight], { width, height }) {
-  const positions = [];
-  const uvs = [];
-  const index = [];
-  heads.forEach((head, i) => {
-    const cell = SHAPES.indexOf(head.shape);
-    for (const [cx, cy] of [
-      [0, 0],
-      [1, 0],
-      [0, 1],
-      [1, 1],
-    ]) {
-      const x = head.x + (cx - 0.5) * CELL.width;
-      const y = head.y + (0.5 - cy) * CELL.height;
-      positions.push(
-        ((x - left) / boxWidth - 0.5) * width,
-        (0.5 - (y - top) / boxHeight) * height,
-        0
-      );
-      uvs.push((cell + cx) / SHAPES.length, cy);
-    }
-    const v = i * 4;
-    index.push(v, v + 1, v + 2, v + 2, v + 1, v + 3);
-  });
-  const colours = new Float32Array(heads.length * 16).fill(1);
-  for (let i = 3; i < colours.length; i += 4) colours[i] = 0;
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setAttribute('color', new THREE.BufferAttribute(colours, 4));
-  geometry.setIndex(index);
-  return geometry;
-}
+const CORNERS = [
+  [0, 0],
+  [1, 0],
+  [0, 1],
+  [1, 1],
+];
 
-/** ShaderPrewarm's stand-in: the program every lit staff draws with. */
-export function noteLightStandIn() {
-  const heads = [{ x: 0, y: 0, shape: 'black' }];
-  return new THREE.Mesh(
-    lightGeometry(heads, [0, 0, 1, 1], { width: 1, height: 1 }),
-    lightMaterial(new THREE.Texture())
-  );
-}
-
-const FADE_IN_PER_S = 10;
-const FADE_OUT_PER_S = 3;
-
-/** One display's green noteheads, laid over its staff planes. */
-export default class NoteLights {
+/** Quads of ink over every plane of a display, each with its own fade. */
+class InkLayer {
   /**
+   * @param {number} count - quads
    * @param {THREE.Mesh[]} planes - the staff planes (one size, each scaled
-   *   to its staff: the lights ride on them)
+   *   to its staff: the ink rides on them)
    * @param {{width: number, height: number}} size - the planes', unscaled
-   * @param {{heads: Array, viewBox: number[]}} engraving
+   * @param {number[]} viewBox - the staff's
    */
-  constructor(planes, size, { heads, viewBox }) {
-    this.heads = heads;
-    this.levels = new Float32Array(heads.length); // each note's light, 0..1
-    this.geometry = lightGeometry(heads, viewBox, size);
+  constructor(count, planes, size, viewBox, map = noteInk()) {
+    this.size = size;
+    this.viewBox = viewBox;
+    const index = [];
+    for (let v = 0; v < count * 4; v += 4) index.push(v, v + 1, v + 2, v + 2, v + 1, v + 3);
+    const colours = new Float32Array(count * 16).fill(1);
+    for (let i = 3; i < colours.length; i += 4) colours[i] = 0;
+    this.geometry = new THREE.BufferGeometry();
+    const attribute = (name, array, itemSize) =>
+      this.geometry.setAttribute(name, new THREE.BufferAttribute(array, itemSize));
+    attribute('position', new Float32Array(count * 12), 3);
+    attribute('uv', new Float32Array(count * 8), 2);
+    attribute('color', colours, 4);
+    this.geometry.setIndex(index);
+    // Quads are written later, anywhere on the plane or a little past it
+    const reach = 2 * Math.max(size.width, size.height);
+    this.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), reach);
     this.meshes = planes.map((plane) => {
-      const mesh = new THREE.Mesh(this.geometry, lightMaterial(getAtlas().texture));
+      const mesh = new THREE.Mesh(this.geometry, inkMaterial(map));
       mesh.visible = false;
       plane.add(mesh); // same place, drawn after it
       return mesh;
     });
   }
 
-  /** Ease every note toward lit or unlit; writes only what changed. */
-  update(isLit, deltaTime) {
-    let changed = false;
-    let any = false;
-    const { color } = this.geometry.attributes;
-    this.heads.forEach((head, i) => {
-      const level = this.levels[i];
-      const next = isLit(head)
-        ? Math.min(1, level + FADE_IN_PER_S * deltaTime)
-        : Math.max(0, level - FADE_OUT_PER_S * deltaTime);
-      if (next > 0) any = true;
-      if (next === level) return;
-      this.levels[i] = next;
-      changed = true;
-      for (let v = 0; v < 4; v += 1) color.setW(i * 4 + v, next);
+  /** Put a cell of ink at (x, y), viewBox units. */
+  place(quad, { cell, x, y }) {
+    const { position, uv } = this.geometry.attributes;
+    const [left, top, boxWidth, boxHeight] = this.viewBox;
+    CORNERS.forEach(([cx, cy], corner) => {
+      const v = quad * 4 + corner;
+      const px = x + (cx - 0.5) * CELL.width;
+      const py = y + (0.5 - cy) * CELL.height;
+      position.array[v * 3] = ((px - left) / boxWidth - 0.5) * this.size.width;
+      position.array[v * 3 + 1] = (0.5 - (py - top) / boxHeight) * this.size.height;
+      uv.array[v * 2] = (CELLS.indexOf(cell) + cx) / CELLS.length;
+      uv.array[v * 2 + 1] = cy;
     });
-    if (!changed) return;
+    position.needsUpdate = true;
+    uv.needsUpdate = true;
+  }
+
+  fade(quad, alpha) {
+    const { color } = this.geometry.attributes;
+    for (let v = 0; v < 4; v += 1) color.array[(quad * 4 + v) * 4 + 3] = alpha;
     color.needsUpdate = true;
-    for (const mesh of this.meshes) mesh.visible = any;
+  }
+
+  show(visible) {
+    for (const mesh of this.meshes) mesh.visible = visible;
   }
 
   dispose() {
     this.geometry.dispose();
-    for (const mesh of this.meshes) {
-      mesh.material.dispose();
+    for (const mesh of this.meshes) mesh.material.dispose();
+  }
+}
+
+/** ShaderPrewarm's stand-in: the program all this ink draws with. */
+export function noteLightStandIn() {
+  const holder = new THREE.Group();
+  const size = { width: 1, height: 1 };
+  const layer = new InkLayer(1, [holder], size, [0, 0, 1, 1], new THREE.Texture());
+  layer.show(true);
+  return holder;
+}
+
+const FADE_IN_PER_S = 10;
+const FADE_OUT_PER_S = 3;
+const eased = (level, on, deltaTime) =>
+  on
+    ? Math.min(1, level + FADE_IN_PER_S * deltaTime)
+    : Math.max(0, level - FADE_OUT_PER_S * deltaTime);
+
+/** One display's green noteheads. */
+export class RightNotes {
+  constructor(planes, size, { heads, viewBox }) {
+    this.heads = heads;
+    this.levels = new Float32Array(heads.length); // each note's light, 0..1
+    this.layer = new InkLayer(heads.length, planes, size, viewBox);
+    heads.forEach(({ x, y, shape }, i) => this.layer.place(i, { cell: `right-${shape}`, x, y }));
+  }
+
+  /** Ease every note toward lit or unlit; writes only what changed. */
+  update(isLit, deltaTime) {
+    let changed = false;
+    let any = false;
+    this.heads.forEach((head, i) => {
+      const next = eased(this.levels[i], isLit(head), deltaTime);
+      if (next > 0) any = true;
+      if (next === this.levels[i]) return;
+      this.levels[i] = next;
+      this.layer.fade(i, next);
+      changed = true;
+    });
+    if (changed) this.layer.show(any);
+  }
+}
+
+// --- Wrong notes ------------------------------------------------------------
+
+const MAX_WRONG = 8; // shown at once
+const QUADS_EACH = 14; // its head, its accidental, and ledger lines
+const SIGN_OFFSET = 30; // head centre back to accidental centre (the engraver's)
+const TOP_LINE = 10; // staff lines, from a staff's y
+const BOTTOM_LINE = 90;
+const LINE_STEP = 20;
+
+const overlaps = (a, b) =>
+  Math.abs(a.x - b.x) < a.halfWidth + b.halfWidth &&
+  Math.abs(a.y - b.y) < a.halfHeight + b.halfHeight;
+
+/** How a key alters a letter: '#', 'b' or ''. */
+function keyAlteration(keySignature, letter) {
+  const { type, accidentals } = getKeySignature(keySignature || 'C');
+  if (!accidentals.includes(letter)) return '';
+  return type === 'sharp' ? '#' : 'b';
+}
+
+/**
+ * Where a wrong note is written: on the staff nearest its pitch, in line with
+ * the note that was due (`beat`), stepping right until it is clear of what
+ * stands there, with the accidental it needs. A right pitch at the wrong time
+ * is that very note, in red.
+ * @param {{pitch: string, beat: number}} note
+ * @param {object} engraving
+ * @param {?string} keySignature
+ * @param {object[]} others - the boxes of the wrong notes already written
+ * @returns {{quads: Array<{cell, x, y}>, boxes: object[]}}
+ */
+export function writeWrongNote({ pitch, beat }, engraving, keySignature, others = []) {
+  const { heads, staves, taken, viewBox } = engraving;
+  const struck = heads.filter((head) => head.beat === beat);
+  const column = struck.length > 0 ? struck : heads;
+  const due = column.find((head) => head.midi === midiOf(pitch));
+  if (due) {
+    return { quads: [{ cell: `wrong-${due.shape}`, x: due.x, y: due.y }], boxes: [] };
+  }
+  const [{ shape, system }] = column;
+  const heights = staves
+    .filter((staff) => staff.system === system)
+    .map((staff) => ({ staff, y: pitchToStaffY(pitch, staff.clef) }));
+  const outside = ({ y }) => Math.max(TOP_LINE - y, y - BOTTOM_LINE, 0);
+  const { staff, y: height } = heights.reduce((a, b) => (outside(b) < outside(a) ? b : a));
+  const y = staff.y + height;
+
+  // The accidental: what the key doesn't already say, or what another note
+  // on the same line might be taken to say
+  const { letter, accidental } = parsePitch(pitch);
+  const signed =
+    accidental !== keyAlteration(keySignature, letter) ||
+    heads.some((head) => head.system === system && Math.abs(head.y - y) < 1);
+
+  const boxesAt = (x) => [
+    { x, y, ...HEAD_BOX },
+    ...(signed ? [{ x: x - SIGN_OFFSET, y, ...SIGN_BOX }] : []),
+  ];
+  const standing = [...heads.map((head) => ({ ...head, ...HEAD_BOX })), ...taken, ...others];
+  const rightmost = viewBox[0] + viewBox[2] - 2 * HEAD_BOX.halfWidth;
+  let x = Math.min(...column.map((head) => head.x));
+  while (
+    x < rightmost &&
+    boxesAt(x).some((box) => standing.some((other) => overlaps(box, other)))
+  ) {
+    x += 2;
+  }
+
+  const quads = [{ cell: `wrong-${shape}`, x, y }];
+  if (signed) quads.push({ cell: SIGNS[accidental], x: x - SIGN_OFFSET, y });
+  for (let line = TOP_LINE - LINE_STEP; line >= height; line -= LINE_STEP) {
+    quads.push({ cell: 'ledger', x, y: staff.y + line });
+  }
+  for (let line = BOTTOM_LINE + LINE_STEP; line <= height; line += LINE_STEP) {
+    quads.push({ cell: 'ledger', x, y: staff.y + line });
+  }
+  return { quads: quads.slice(0, QUADS_EACH), boxes: boxesAt(x) };
+}
+
+/** One display's wrong notes, in red. */
+export class WrongNotes {
+  constructor(planes, size, engraving, keySignature) {
+    this.engraving = engraving;
+    this.keySignature = keySignature;
+    this.slots = new Array(MAX_WRONG).fill(null); // { key, level, count, boxes }
+    this.layer = new InkLayer(MAX_WRONG * QUADS_EACH, planes, size, engraving.viewBox);
+  }
+
+  /** Write each note of `wanted` ({ pitch, beat }), ease out the rest. */
+  update(wanted, deltaTime) {
+    for (const note of wanted) {
+      const key = onsetKey(note.beat, note.pitch);
+      if (!this.slots.some((slot) => slot && slot.key === key)) this._write(note, key);
     }
+    let any = false;
+    this.slots.forEach((slot, s) => {
+      if (!slot) return;
+      const on = wanted.some(({ beat, pitch }) => onsetKey(beat, pitch) === slot.key);
+      const level = eased(slot.level, on, deltaTime);
+      if (level !== slot.level) {
+        slot.level = level;
+        for (let q = 0; q < slot.count; q += 1) this.layer.fade(s * QUADS_EACH + q, level);
+      }
+      if (level > 0) any = true;
+      else this.slots[s] = null;
+    });
+    this.layer.show(any);
+  }
+
+  _write(note, key) {
+    const free = this.slots.indexOf(null);
+    if (free === -1) return; // it waits for one of those shown to go
+    const others = this.slots.flatMap((slot) => (slot ? slot.boxes : []));
+    const { quads, boxes } = writeWrongNote(note, this.engraving, this.keySignature, others);
+    quads.forEach((quad, q) => this.layer.place(free * QUADS_EACH + q, quad));
+    this.slots[free] = { key, level: 0, count: quads.length, boxes };
   }
 }

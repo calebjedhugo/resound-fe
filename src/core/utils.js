@@ -1,6 +1,7 @@
 /**
  * Utility functions for game logic
  */
+import { HEARING_FLOOR, VOICE_NEAR } from 'core/constants';
 
 /**
  * Calculate 3D distance between two positions
@@ -16,17 +17,20 @@ export function getDistance(pos1, pos2) {
 }
 
 /**
- * Calculate volume based on distance using inverse square law
- * @param {number} distance - Distance from source
- * @param {number} maxDistance - Maximum audible distance
- * @returns {number} Volume multiplier (0.0 to 1.0)
+ * How loud a voice is to the player: sound pressure falls as 1/distance, from
+ * a source as strong as its range is long (what it carries to its edge is the
+ * same faint sound for every voice, so one of less range is quieter
+ * everywhere). Less that faint sound itself, the least the ear hears: it fades
+ * in from nothing at its range. Within VOICE_NEAR (right beside it) it grows
+ * no louder.
+ * @param {number} distance
+ * @param {number} audibleRange
+ * @returns {number} a gain: 0 at the range; over 1 only close beside a voice
+ *   of long range (the master limiter's to catch)
  */
-export function getDistanceVolume(distance, maxDistance) {
-  if (distance > maxDistance) return 0;
-
-  // Inverse square law with smoothing
-  const normalizedDistance = distance / maxDistance;
-  return 1 / (1 + normalizedDistance * normalizedDistance);
+export function getDistanceVolume(distance, audibleRange) {
+  if (!(distance < audibleRange)) return 0;
+  return HEARING_FLOOR * (audibleRange / Math.max(distance, VOICE_NEAR) - 1);
 }
 
 /**

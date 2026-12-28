@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { NotationRenderer } from 'resound-notation/NotationRenderer';
 import noteBeats from 'core/noteBeats';
 import layOutStaves from 'ui/staffLayout';
-import NoteLights, { drawShapes, readHeads } from 'ui/noteLights';
+import { readHeads, readStaves, RightNotes, WrongNotes } from 'ui/noteLights';
 
 // Engraved staves, SHARED: every display of the same staff (same song, same
 // render parameters) shows ONE texture. Engraving is the bulk of building an
@@ -151,9 +151,8 @@ const STAFF_HALO_PASSES = 4;
 /** Where this staff's noteheads are, for the displays that light them. */
 function findHeads(engraving, svg, input, viewBox) {
   try {
-    const heads = readHeads(svg, input);
-    drawShapes(svg);
-    engraving.heads = heads;
+    Object.assign(engraving, readStaves(svg));
+    engraving.heads = readHeads(svg, input);
     engraving.viewBox = viewBox;
   } catch (e) {
     // The staff shows all the same; its notes just never light
@@ -389,7 +388,7 @@ function hideFadedPlanes(scene, camera) {
     if (drawable && mesh.visible && !(mesh._notationOpacity > 0 && planeFade(mesh, camera) > 0)) {
       mesh.material.visible = false;
       fadedOut.push(mesh);
-      // (the green notes lying on it, if any: NoteLights)
+      // (the notes laid over it, if any: ui/noteLights)
       for (const lights of mesh.children) {
         lights.material.visible = false;
         fadedOut.push(lights);
@@ -447,7 +446,8 @@ class NotationDisplay {
     this.keySignature = keySignature;
     this.meshes = [];
     this._engraving = null; // the shared staff texture this display shows
-    this._lights = null; // its green notes, from the first one lit
+    this._right = null; // its green notes, from the first one lit
+    this._wrong = null; // its red ones, from the first one shown
 
     this._createMeshes();
     this._renderTexture();
@@ -591,24 +591,38 @@ class NotationDisplay {
   }
 
   /**
-   * Light the notes that are right so far (called every frame; they ease in
-   * and out). A staff that never lights a note builds nothing for it.
+   * Light the notes that are right so far, and write the wrong ones in red
+   * (called every frame; they ease in and out). A staff that never shows
+   * either builds nothing for it.
    * @param {?(head: {midi: number, key: string}) => boolean} isLit - null: none
+   * @param {Array<{pitch: string, beat: number}>} wrong - `beat`: of the note
+   *   of the song it came in place of
    * @param {number} deltaTime - seconds
    */
-  lightNotes(isLit, deltaTime) {
-    if (!this._lights) {
-      if (!isLit || !this._engraving || !this._engraving.heads) return;
-      if (!this._engraving.heads.some(isLit)) return;
-      this._lights = new NoteLights(this.meshes, this._layouts()[0], this._engraving);
-      this._lights.meshes.forEach((mesh, i) => {
-        const plane = this.meshes[i];
-        mesh.onBeforeRender = (renderer, scene, camera) => {
-          mesh.material.opacity = plane._notationOpacity * planeFade(plane, camera);
-        };
-      });
+  showHeard(isLit, wrong, deltaTime) {
+    const { heads } = this._engraving || {};
+    if (!heads || heads.length === 0) return;
+    if (!this._right && isLit && heads.some(isLit)) {
+      this._right = this._overlay(new RightNotes(this.meshes, this._layouts()[0], this._engraving));
     }
-    this._lights.update(isLit || (() => false), deltaTime);
+    if (this._right) this._right.update(isLit || (() => false), deltaTime);
+    if (!this._wrong && wrong.length > 0) {
+      this._wrong = this._overlay(
+        new WrongNotes(this.meshes, this._layouts()[0], this._engraving, this.keySignature)
+      );
+    }
+    if (this._wrong) this._wrong.update(wrong, deltaTime);
+  }
+
+  /** Notes laid over the planes fade with them, pass by pass. */
+  _overlay(notes) {
+    notes.layer.meshes.forEach((mesh, i) => {
+      const plane = this.meshes[i];
+      mesh.onBeforeRender = (renderer, scene, camera) => {
+        mesh.material.opacity = plane._notationOpacity * planeFade(plane, camera);
+      };
+    });
+    return notes;
   }
 
   /**
@@ -635,8 +649,9 @@ class NotationDisplay {
    * released here and freed only with its last display.
    */
   dispose() {
-    if (this._lights) this._lights.dispose();
-    this._lights = null;
+    for (const notes of [this._right, this._wrong]) if (notes) notes.layer.dispose();
+    this._right = null;
+    this._wrong = null;
     for (const mesh of this.meshes) {
       livePlanes.delete(mesh);
       if (mesh.material) mesh.material.dispose();

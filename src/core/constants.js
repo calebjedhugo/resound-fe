@@ -92,6 +92,14 @@ export const REPULSION_FORCE_STRENGTH = 15.0;
 // closed door is a designed puzzle element.
 export const CLOSED_DOOR_LEAK_DISTANCE = 6.0;
 
+// How loud a voice is (core/utils getDistanceVolume): the gain it would still
+// have at the edge of its range, taken off so that it fades to nothing there.
+// Raises or lowers every voice alike
+export const HEARING_FLOOR = 0.125;
+// ...and the distance (units, eye to creature) at which it is loudest: about
+// as near as the player's body gets
+export const VOICE_NEAR = 2;
+
 // Height of one elevation level in world units
 // Equal to WORLD_SCALE so one elevation step = one grid cell vertically
 export const ELEVATION_HEIGHT = 3.0;

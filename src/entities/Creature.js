@@ -411,6 +411,24 @@ class Creature extends Entity {
 
     const currentBeat = gameState.musicalClock.getCurrentBeat();
 
+    // Distance to player: sound takes the SHORTEST path — direct within the
+    // player's own area, and/or through a doorway: player->gate +
+    // partner-gate->creature (+ leak while the door is closed), minimized
+    // over the doors reaching this creature's area. An in-level teleport
+    // door is a shortcut: a creature far across the map is right there
+    // through the open doorway.
+    const inActiveArea = !this.area || this.area === gameState.activeArea;
+    const direct = inActiveArea ? getDistance(this.position, gameState.player.position) : Infinity;
+    const viaDoors =
+      gameState.world?.effectiveDistanceToPlayer(this.area, this.position) ?? Infinity;
+    const distance = Math.min(direct, viaDoors);
+
+    // Its volume there, set BEFORE it may start a song: a first note must not
+    // begin at some other loudness and drop
+    this.instrument.updateVolume(
+      this.hushCount > 0 ? 0 : getDistanceVolume(distance, this.audibleRange)
+    );
+
     // Time to sing? Every song starts on its beat (nextSingBeat, on the
     // period's grid): its first note on the first frame at or past it
     // (or, back to back, the frame its last song ends), the whole song
@@ -424,33 +442,12 @@ class Creature extends Entity {
     if (this.drone) this._updateDrone(currentBeat);
     else if (currentBeat >= this.nextSingBeat) this._singIfDone(currentBeat);
 
-    // Distance to player: sound takes the SHORTEST path — direct within the
-    // player's own area, and/or through a doorway: player->gate +
-    // partner-gate->creature (+ leak while the door is closed), minimized
-    // over the doors reaching this creature's area. An in-level teleport
-    // door is a shortcut: a creature far across the map is right there
-    // through the open doorway.
-    const inActiveArea = !this.area || this.area === gameState.activeArea;
-    const direct = inActiveArea ? getDistance(this.position, gameState.player.position) : Infinity;
-    const viaDoors =
-      gameState.world?.effectiveDistanceToPlayer(this.area, this.position) ?? Infinity;
-    const distance = Math.min(direct, viaDoors);
-
-    // Update volume based on distance (inverse square law)
-    if (distance <= this.audibleRange) {
-      const volume = getDistanceVolume(distance, this.audibleRange);
-      this.instrument.updateVolume(this.hushCount > 0 ? 0 : volume);
-
-      // Within the pole's reach? Absorbing takes real proximity, never a
-      // doorway: a creature audible through a door (neighbor area OR an
-      // in-level teleport) must be approached on its own side. And it must
-      // be in front of the player, in sight (core/poleReach)
-      this._deriveReach(inActiveArea, direct);
-    } else {
-      // Too far - silence
-      this.instrument.updateVolume(0);
-      this._deriveReach(false, Infinity);
-    }
+    // Within the pole's reach? Absorbing takes real proximity, never a
+    // doorway: a creature audible through a door (neighbor area OR an
+    // in-level teleport) must be approached on its own side. And it must
+    // be in front of the player, in sight (core/poleReach)
+    if (distance <= this.audibleRange) this._deriveReach(inActiveArea, direct);
+    else this._deriveReach(false, Infinity);
 
     // Keep the absorbable list (key hint, R, the range badge) current
     this.updateAbsorbState();

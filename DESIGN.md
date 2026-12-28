@@ -353,7 +353,7 @@ automated playtesters can observe them.)
   one note or one chord (poc-jam's B5 jammer, poc-pull's C5) ended as late
   as it started and still drifted ~10 ms a loop (0.47 beat late by beat
   811); now its note is cut short instead.
-- **Right notes turn green** (ruled 2026-12-27 — the designer: "make the solved
+- **Right notes turn green, wrong ones show red** (ruled 2026-12-27 — the designer: "make the solved
   notes on the gate green to show the player what they have right so far"; a
   player without a trained ear had only "wrong" and "all done"). On a gate's
   own staff, at both faces of a door:
@@ -365,9 +365,21 @@ automated playtesters can observe them.)
     was never solved and never lights.
   - Green INK and a glow, so it reads by brightness too. It confirms only what
     was brought to the gate; it never says which creature to fetch.
-  - All green and still shut = a wrong voice is in its ear too. Nothing marks
-    that beyond the usual red flash (offered: a red edge while it lasts; the
-    designer chose the green notes only, 2026-12-27).
+  - **A wrong note is written on the staff in red** (the designer, 2026-12-27:
+    "What if we added a red note to the gate instead?"), at its true pitch,
+    with the accidental and ledger lines it needs, in line with the note that
+    was due and never on top of one. On a chord gate it stays while the gate
+    hears it (all green and still shut = look for the red one); on a timed
+    gate, as long as the gate glows red. A right pitch at the wrong time is
+    that very note in red. A song that only stops short shows none.
+- **Voices fade in and out like real sound** (ruled 2026-12-27 — the designer:
+  "When I'm just in range of a creature, it should be barely audible and only
+  get to full volume when I'm right next to it ... the same curve as real
+  physics, meaning the creatures with less range need to be quieter"). To the
+  player, a voice falls as 1/distance from a source as strong as its range is
+  long, and reaches nothing exactly at its range (`getDistanceVolume`). Doors
+  count as before: through one, the distance is the way round. Loudness only:
+  what a gate hears, what moves a creature and the pole's reach are unchanged.
 - **A gate stays OPEN UNTIL ONE OF ITS KEYS IS TAKEN** (ruled 2026-12-24 —
   the designer: "A creature can never come through a door it is being used to
   open"; "Yes, all gates". It replaces "open while its song loops", 2026-11-25,

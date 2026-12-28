@@ -22,6 +22,7 @@ export const CHORD_SETTLE_BEATS = 1;
 // A wrong voice flashes a chord gate again only once it has been out of the
 // gate's ear for longer than this (beats)
 export const CHORD_REFLASH_BEATS = 1;
+const NO_NOTES = [];
 // A frame longer than this (beats) is a stall: the clock jumped, not the world
 const STALL_BEATS = 0.5;
 
@@ -172,6 +173,7 @@ class Gate extends Entity {
       this._lastInEar = new Map();
       this._heardNow = new Set(); // MIDI
       this._wrongNow = new Set();
+      this._wrongPitches = new Map(); // MIDI -> as it is spelled
       this._inEarNow = new Set();
     }
 
@@ -344,13 +346,21 @@ class Gate extends Entity {
    * The notes it has right so far turn green on its staff: a chord gate's
    * while it hears them, a timed gate's as each is sung, till a wrong note
    * or a lapse ends the take. Solved, all of them, until it shuts. (A face
-   * that is always open was never solved.)
+   * that is always open was never solved.) Shut, a wrong note is written
+   * there in red: a chord gate's while it hears it, a timed gate's for as
+   * long as it glows red.
    */
   _lightNotes(deltaTime = 0.016) {
     let isLit = null;
+    let wrong = NO_NOTES;
     if (this.alwaysOpen) return;
     if (this.isOpen) isLit = () => true;
-    else if (this.mode === 'chord') isLit = ({ midi }) => this._heardNow.has(midi);
+    else if (this.mode === 'chord') {
+      isLit = ({ midi }) => this._heardNow.has(midi);
+      if (this._wrongPitches.size > 0) {
+        wrong = [...this._wrongPitches.values()].map((pitch) => ({ pitch, beat: 0 }));
+      }
+    } else if (this._mismatchFlashUntil) wrong = this._wrongNotes || NO_NOTES;
     else if (this._inProgress && this._rightSoFar) {
       if (this._litFrom !== this._rightSoFar) {
         this._litFrom = this._rightSoFar;
@@ -360,7 +370,7 @@ class Gate extends Entity {
       }
       isLit = ({ key }) => this._litKeys.has(key);
     }
-    this.notationDisplay.lightNotes(isLit, deltaTime);
+    this.notationDisplay.showHeard(isLit, wrong, deltaTime);
   }
 
   /**
@@ -693,7 +703,10 @@ class Gate extends Entity {
    */
   _collectHeard(out, wrong = null, inEar = null) {
     out.clear();
-    if (wrong) wrong.clear();
+    if (wrong) {
+      wrong.clear();
+      this._wrongPitches.clear();
+    }
     if (inEar) inEar.clear();
     const partner = this._earPartner();
     this._addHeardBy(this, partner, out, wrong, inEar);
@@ -709,7 +722,10 @@ class Gate extends Entity {
       if (!note) return;
       const midi = midiOf(note.pitch);
       out.add(midi);
-      if (wrong && !this._chordSet.has(midi)) wrong.add(source);
+      if (wrong && !this._chordSet.has(midi)) {
+        wrong.add(source);
+        this._wrongPitches.set(midi, note.pitch);
+      }
     };
     const sameAreaPartner = face._sameAreaPartner();
     for (const e of soundSourcesOf(area.entities)) {

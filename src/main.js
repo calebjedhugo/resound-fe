@@ -22,6 +22,7 @@ import ReleaseMarker from 'ui/ReleaseMarker';
 import EndingOverlay from 'ui/EndingOverlay';
 import DebugUI from 'ui/DebugUI';
 import NotationDisplay from 'ui/NotationDisplay';
+import { noteInk } from 'ui/noteLights';
 import AbsorbManager from 'core/AbsorbManager';
 import ListeningManager from 'core/ListeningManager';
 import PortalManager from 'core/PortalManager';
@@ -123,6 +124,7 @@ AbsorbManager.initialize(scene);
 // Staff textures go to the GPU in idle time, not in the frame of the first
 // pass that shows them (a door into a neighbour built after the start gate)
 NotationDisplay.uploadInIdleTime(renderer);
+noteInk(); // (drawn now, not at the first note a gate shows)
 
 // State machine
 const stateMachine = new StateMachine(gameState);

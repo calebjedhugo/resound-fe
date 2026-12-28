@@ -337,7 +337,7 @@ describe('A door pass draws what walking the whole scene drew', () => {
     );
     // ...and passes do leave such draws out
     expect(left).toBeGreaterThan(0);
-  });
+  }, 20000); // (it plays the scene twice: ~3 s alone, more beside other tests)
 });
 
 describe('A neighbour is on the GPU before a door into it opens', () => {

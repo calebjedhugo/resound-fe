@@ -11,7 +11,7 @@ import PuzzleLoader from 'core/PuzzleLoader';
 import AbsorbManager from 'core/AbsorbManager';
 import { WORLD_SCALE } from 'core/constants';
 import { midiToPitch } from 'core/pitch';
-import { readHeads } from 'ui/noteLights';
+import { readHeads, readStaves, writeWrongNote } from 'ui/noteLights';
 import { renderPass, updateMatrixWorld } from '../__tests__/helpers/drawList';
 
 const quarter = (pitch) => ({ pitch, length: '1/4' });
@@ -31,6 +31,8 @@ beforeEach(() => {
   };
   global.Path2D = class {
     addPath() {}
+
+    rect() {}
   };
   global.DOMMatrix = class {};
   jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(context);
@@ -80,11 +82,10 @@ async function runBeats(beats) {
 
 /** The notes shown green on a gate's staff, in the order they are written. */
 function greenOn(gate) {
-  const { meshes, _engraving } = gate.notationDisplay;
-  const [lights] = meshes[0].children;
-  if (!lights || !lights.visible) return [];
-  const { color } = lights.geometry.attributes;
-  return _engraving.heads.filter((_, i) => color.getW(i * 4) > 0.5).map((h) => midiToPitch(h.midi));
+  const { _right } = gate.notationDisplay;
+  if (!_right || !_right.layer.meshes[0].visible) return [];
+  const { array } = _right.layer.geometry.attributes.color;
+  return _right.heads.filter((_, i) => array[i * 16 + 3] > 0.5).map((h) => midiToPitch(h.midi));
 }
 
 const beside = (gate) => ({ x: gate.position.x, z: gate.position.z + WORLD_SCALE });
@@ -96,6 +97,14 @@ const hold = (gate, pitch) =>
     drone: true,
     maxSpeed: 0,
   });
+
+/** What is written in red on a gate's staff: the wrong notes' pitches. */
+function redOn(gate) {
+  const { _wrong } = gate.notationDisplay;
+  if (!_wrong || !_wrong.layer.meshes[0].visible) return [];
+  const shown = _wrong.slots.filter((slot) => slot && slot.level > 0.5);
+  return shown.map(({ key }) => midiToPitch(Number(key.split('|')[1])));
+}
 
 describe('Right notes turn green', () => {
   const CHORD = { mode: 'chord', song: [['C4', 'E4', 'G4'].map(quarter)] };
@@ -118,7 +127,7 @@ describe('Right notes turn green', () => {
     expect(greenOn(gate)).toEqual(['C4']);
   });
 
-  it('a wrong note lights nothing, and leaves the right ones green', async () => {
+  it('a wrong note turns nothing green, and leaves the right ones so', async () => {
     const [gate] = enter([CHORD]);
     hold(gate, 'C4');
     hold(gate, 'F#4');
@@ -196,8 +205,128 @@ describe('Right notes turn green', () => {
     const eye = { position: new THREE.Vector3(x, 1.8, z + 10) };
     renderPass(scene, eye); // the first pass hooks the scene
     const drawn = renderPass(scene, eye).map((d) => d.object || d);
-    const lights = gate.notationDisplay.meshes.map((plane) => plane.children[0]);
+    const lights = gate.notationDisplay._right.layer.meshes;
     expect(lights.map((mesh) => drawn.includes(mesh))).toEqual([true, false, false, false]);
+  });
+});
+
+describe('Wrong notes show in red', () => {
+  const CHORD = { mode: 'chord', song: [['C4', 'E4', 'G4'].map(quarter)] };
+
+  it('a chord gate shows each wrong note while it hears it, beside the right ones', async () => {
+    const [gate] = enter([CHORD]);
+    hold(gate, 'C4');
+    const wrong = hold(gate, 'F#4');
+    hold(gate, 'A2');
+    await runBeats(2);
+    expect(greenOn(gate)).toEqual(['C4']);
+    expect(redOn(gate).sort()).toEqual(['A2', 'F#4']);
+
+    wrong.hold(); // taken by the pole
+    await runBeats(2);
+    expect(redOn(gate)).toEqual(['A2']);
+  });
+
+  it('all green and still shut: the red note says why', async () => {
+    const [gate] = enter([CHORD]);
+    ['C4', 'E4', 'G4', 'B4'].forEach((pitch) => hold(gate, pitch));
+    await runBeats(4);
+    expect(gate.isOpen).toBe(false);
+    expect(greenOn(gate)).toEqual(['C4', 'E4', 'G4']);
+    expect(redOn(gate)).toEqual(['B4']);
+  });
+
+  /** What a timed gate shows in red, and where, as `song` is sung to it once. */
+  async function sungTo(target, song) {
+    const [gate] = enter([{ song: target }]);
+    ctx.addCreature({ position: beside(gate), song, interval: 64, maxSpeed: 0 });
+    const shown = [];
+    for (let i = 0; i < 90; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await runBeats(0.1);
+      const wrong = gate.notationDisplay._wrong;
+      if (wrong && redOn(gate).length > 0) shown.push(...wrong.slots.filter(Boolean));
+    }
+    expect(redOn(gate)).toEqual([]); // gone with the gate's red
+    return [...new Set(shown.map(({ key }) => key))];
+  }
+  const TARGET = ['C4', 'D4', 'E4', 'F4'].map(quarter);
+
+  it('a timed gate shows the wrong note where the right one was due', async () => {
+    expect(await sungTo(TARGET, ['C4', 'D4', 'A4'].map(quarter))).toEqual(['2|69']);
+  });
+
+  it('a right pitch held too long is wrong in its own place', async () => {
+    const song = [quarter('C4'), { pitch: 'D4', length: '1/2' }];
+    expect(await sungTo(TARGET, song)).toEqual(['1|62']);
+  });
+
+  it('a song that stops short shows no wrong note: none was sung', async () => {
+    expect(await sungTo(TARGET, ['C4', 'D4'].map(quarter))).toEqual([]);
+  });
+
+  it('a stranger in a chord is the only note of it blamed', async () => {
+    const target = [quarter('C4'), ['C4', 'E4', 'G4'].map(quarter)];
+    const song = [quarter('C4'), ['C4', 'E4', 'A4'].map(quarter)];
+    expect(await sungTo(target, song)).toEqual(['1|69']);
+  });
+
+  it('a chord with a member missing blames none of those that came', async () => {
+    const target = [['C4', 'E4', 'G4'].map(quarter), quarter('C4')];
+    expect(await sungTo(target, [['C4', 'E4'].map(quarter)])).toEqual([]);
+  });
+});
+
+describe('Where a wrong note is written', () => {
+  const engraved = (notes, keySignature = 'C', more = []) => {
+    const voices = [{ id: 'a', clef: 'treble', notes }, ...more];
+    const input = { timeSignature: [4, 4], keySignature, voices };
+    const container = document.createElement('div');
+    const svg = new NotationRenderer({ container, width: 900 }).render(input);
+    const viewBox = svg.getAttribute('viewBox').split(/\s+/).map(Number);
+    return { heads: readHeads(svg, input), ...readStaves(svg), viewBox };
+  };
+  const cellsOf = ({ quads }) => quads.map(({ cell }) => cell);
+  const whole = (pitch) => ({ pitch, length: '1/1' });
+  const chord = [['C#4', 'E4', 'G#4'].map(whole)];
+
+  it("at its own height, in the due note's column, with its ledger lines", () => {
+    const staff = engraved(chord, 'E');
+    const [e4] = staff.heads.filter((h) => h.midi === 64);
+    const { quads } = writeWrongNote({ pitch: 'A3', beat: 0 }, staff, 'E');
+    // A3 is four steps (10 units each) under E4: two ledger lines
+    expect(quads[0]).toEqual({ cell: 'wrong-whole', x: expect.any(Number), y: e4.y + 40 });
+    expect(quads.slice(1).map(({ cell }) => cell)).toEqual(['ledger', 'ledger']);
+  });
+
+  it('a note of the key needs no accidental; one outside it, or on a line already taken, does', () => {
+    const staff = engraved(chord, 'E');
+    const write = (pitch) => cellsOf(writeWrongNote({ pitch, beat: 0 }, staff, 'E'));
+    expect(write('D#5')).toEqual(['wrong-whole']);
+    expect(write('D5')).toEqual(['wrong-whole', 'natural']);
+    expect(write('Bb4')).toEqual(['wrong-whole', 'flat']);
+    expect(write('G4')).toEqual(['wrong-whole', 'natural']); // on the G#'s line
+  });
+
+  it('it never lies on a note of the song, nor on another wrong one', () => {
+    const staff = engraved(chord, 'E');
+    const others = [];
+    for (const pitch of ['F#4', 'G4', 'D#4', 'A4', 'F4']) {
+      const { quads, boxes } = writeWrongNote({ pitch, beat: 0 }, staff, 'E', others);
+      const near = [...staff.heads, ...others].filter(
+        (o) => Math.abs(o.x - quads[0].x) < 20 && Math.abs(o.y - quads[0].y) < 18
+      );
+      expect(near).toEqual([]);
+      others.push(...boxes);
+    }
+  });
+
+  it('it goes on the staff nearest its pitch', () => {
+    const bass = { id: 'b', clef: 'bass', notes: [whole('C3')] };
+    const staff = engraved([whole('G4')], 'C', [bass]);
+    const [c3] = staff.heads.filter((h) => h.midi === 48);
+    const { quads } = writeWrongNote({ pitch: 'A2', beat: 0 }, staff, 'C');
+    expect(quads).toEqual([{ cell: 'wrong-whole', x: c3.x, y: c3.y + 20 }]);
   });
 });
 
