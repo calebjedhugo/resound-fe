@@ -1277,7 +1277,7 @@ rulings, in the designer's words where it matters:
   back as they stepped in and vanished as they stepped out: it read as a
   bug. In a doorway the panel at that side alone shows the area left
   (`PortalManager._occupantFaces`; drawn as a picture of the player's own
-  screen, `PortalView.render` `onScreen`), and a step across it goes back
+  screen, `PortalView.render` `screenTarget`), and a step across it goes back
   (`stepBack`, asked by both walks before they resolve the step), so what is
   seen is still what blocks. Stepping back (`DOORWAY_BACK_DEPTH`) and on in
   again (`DOORWAY_GO_ON_DEPTH`) are a quarter unit apart: no flicker at the
