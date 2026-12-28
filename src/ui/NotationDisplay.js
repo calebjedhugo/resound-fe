@@ -2,7 +2,14 @@ import * as THREE from 'three';
 import { NotationRenderer } from 'resound-notation/NotationRenderer';
 import noteBeats from 'core/noteBeats';
 import layOutStaves from 'ui/staffLayout';
-import { readHeads, readStaves, RightNotes, WrongNotes } from 'ui/noteLights';
+import {
+  readHeads,
+  readStaves,
+  readTimeline,
+  RightNotes,
+  SongBar,
+  WrongNotes,
+} from 'ui/noteLights';
 
 // Engraved staves, SHARED: every display of the same staff (same song, same
 // render parameters) shows ONE texture. Engraving is the bulk of building an
@@ -154,6 +161,7 @@ function findHeads(engraving, svg, input, viewBox) {
     Object.assign(engraving, readStaves(svg));
     engraving.heads = readHeads(svg, input);
     engraving.viewBox = viewBox;
+    engraving.timeline = readTimeline(svg, input.timeSignature);
   } catch (e) {
     // The staff shows all the same; its notes just never light
   }
@@ -448,6 +456,7 @@ class NotationDisplay {
     this._engraving = null; // the shared staff texture this display shows
     this._right = null; // its green notes, from the first one lit
     this._wrong = null; // its red ones, from the first one shown
+    this._bar = null; // the bar moving over it, from the first time it does
 
     this._createMeshes();
     this._renderTexture();
@@ -598,8 +607,9 @@ class NotationDisplay {
    * @param {Array<{pitch: string, beat: number}>} wrong - `beat`: of the note
    *   of the song it came in place of
    * @param {number} deltaTime - seconds
+   * @param {?number} beat - of the song, sounding now: a bar moves there
    */
-  showHeard(isLit, wrong, deltaTime) {
+  showHeard(isLit, wrong, deltaTime, beat = null) {
     const { heads } = this._engraving || {};
     if (!heads || heads.length === 0) return;
     if (!this._right && isLit && heads.some(isLit)) {
@@ -612,6 +622,10 @@ class NotationDisplay {
       );
     }
     if (this._wrong) this._wrong.update(wrong, deltaTime);
+    if (!this._bar && beat !== null) {
+      this._bar = this._overlay(new SongBar(this.meshes, this._layouts()[0], this._engraving));
+    }
+    if (this._bar) this._bar.update(beat, deltaTime);
   }
 
   /** Notes laid over the planes fade with them, pass by pass. */
@@ -649,9 +663,10 @@ class NotationDisplay {
    * released here and freed only with its last display.
    */
   dispose() {
-    for (const notes of [this._right, this._wrong]) if (notes) notes.layer.dispose();
+    for (const ink of [this._right, this._wrong, this._bar]) if (ink) ink.layer.dispose();
     this._right = null;
     this._wrong = null;
+    this._bar = null;
     for (const mesh of this.meshes) {
       livePlanes.delete(mesh);
       if (mesh.material) mesh.material.dispose();

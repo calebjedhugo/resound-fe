@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import ListeningManager from 'core/ListeningManager';
 import { evaluatePhrasesCached, TOL_BEATS, PHRASE_GAP_BEATS } from 'core/phraseMatching';
+import PhraseFollower from 'core/phraseFollower';
 import SongMatcher from 'core/SongMatcher';
 import { soundingBeats } from 'core/noteBeats';
 import gameState from 'core/GameState';
@@ -13,7 +14,6 @@ import { midiOf } from 'core/pitch';
 import isSounding, { rangeOf } from 'core/sounding';
 import { worldNow, worldTempo } from 'core/worldTime';
 import NotationDisplay from 'ui/NotationDisplay';
-import { onsetKey } from 'ui/noteLights';
 import Entity from 'entities/Entity';
 import { bindAreaLight, createGateMaterial } from 'entities/EntityLook';
 
@@ -25,6 +25,9 @@ export const CHORD_REFLASH_BEATS = 1;
 const NO_NOTES = [];
 // A frame longer than this (beats) is a stall: the clock jumped, not the world
 const STALL_BEATS = 0.5;
+
+/** Now, or a world time (ms), in world beats. */
+const worldBeat = (ms = worldNow()) => (ms * worldTempo()) / 60000;
 
 /** Every pitch a song names, as MIDI (chords and voices walked, rests skipped). */
 export function songMidis(song) {
@@ -175,6 +178,9 @@ class Gate extends Entity {
       this._wrongNow = new Set();
       this._wrongPitches = new Map(); // MIDI -> as it is spelled
       this._inEarNow = new Set();
+    } else {
+      this._follower = new PhraseFollower(data.song);
+      this._flashedNotes = NO_NOTES; // what it last glowed red for
     }
 
     this._inProgress = false;
@@ -263,13 +269,17 @@ class Gate extends Entity {
       startMs + soundingBeats(noteEvent) * msPerBeat
     );
 
+    // What it shows of its song goes on through a lockout, and while open
+    const taken = noteEvent.sourceEntity && noteEvent.sourceEntity.reachedFor;
+    if (!taken && !this.alwaysOpen)
+      this._follower.hear(noteEvent, worldBeat(startMs), noteEvent.sourceEntity);
+
     // Deaf during the wrong-note lockout: the note isn't captured at all, so
     // a correct song can't ride in behind wrong notes. See
     // MISMATCH_LOCKOUT_MS.
     if (worldNow() < this._lockoutUntilMs) return;
 
     // A creature the pole is reaching for opens nothing any more (singerTaken)
-    const taken = noteEvent.sourceEntity && noteEvent.sourceEntity.reachedFor;
     this.capturedNotes.push(taken ? { ...noteEvent, voided: true } : noteEvent);
   }
 
@@ -326,7 +336,10 @@ class Gate extends Entity {
     this._updateMismatchFlash();
     this._updateHushFlash(deltaTime);
     this._watchField();
-    if (this._stalled() && !this.isOpen) this.wakeIntoSong();
+    if (this._stalled() && !this.isOpen) {
+      if (this._follower) this._follower.clear();
+      this.wakeIntoSong();
+    }
     if (!this.isOpen) this._reopenIfReturned();
     if (this.isOpen && !this.alwaysOpen) {
       if (this.capturedNotes.length > 0) this.capturedNotes = [];
@@ -343,34 +356,44 @@ class Gate extends Entity {
   }
 
   /**
-   * The notes it has right so far turn green on its staff: a chord gate's
-   * while it hears them, a timed gate's as each is sung, till a wrong note
-   * or a lapse ends the take. Solved, all of them, until it shuts. (A face
-   * that is always open was never solved.) Shut, a wrong note is written
-   * there in red: a chord gate's while it hears it, a timed gate's for as
-   * long as it glows red.
+   * The notes it hears right turn green on its staff, and wrong ones are
+   * written there in red: a chord gate's while it hears them, a timed gate's
+   * until its song comes round to them again (core/phraseFollower), under a
+   * bar that moves with the song. Solved, all are green, until it shuts. (A
+   * face that is always open was never solved.)
    */
   _lightNotes(deltaTime = 0.016) {
+    if (this.alwaysOpen) return;
     let isLit = null;
     let wrong = NO_NOTES;
-    if (this.alwaysOpen) return;
-    if (this.isOpen) isLit = () => true;
-    else if (this.mode === 'chord') {
+    let beat = null;
+    if (this.mode === 'chord') {
       isLit = ({ midi }) => this._heardNow.has(midi);
       if (this._wrongPitches.size > 0) {
         wrong = [...this._wrongPitches.values()].map((pitch) => ({ pitch, beat: 0 }));
       }
-    } else if (this._mismatchFlashUntil) wrong = this._wrongNotes || NO_NOTES;
-    else if (this._inProgress && this._rightSoFar) {
-      if (this._litFrom !== this._rightSoFar) {
-        this._litFrom = this._rightSoFar;
-        this._litKeys = new Set(
-          this._rightSoFar.flatMap(({ beat, heard }) => heard.map((n) => onsetKey(beat, n.pitch)))
-        );
-      }
-      isLit = ({ key }) => this._litKeys.has(key);
+    } else {
+      const ear = this._sourcesInEar(this._earScratch, false);
+      const view = this._follower.view(worldBeat(), (singer) => this._stillSings(singer, ear));
+      isLit = ({ key }) => view.right.has(key);
+      ({ wrong, beat } = view);
+      // It knows nothing of what it hears: what it glows red for
+      if (view.right.size === 0 && this._mismatchFlashUntil) wrong = this._flashedNotes;
     }
-    this.notationDisplay.showHeard(isLit, wrong, deltaTime);
+    if (this.isOpen) {
+      isLit = () => true;
+      wrong = NO_NOTES;
+      beat = null;
+    }
+    this.notationDisplay.showHeard(isLit, wrong, deltaTime, beat);
+  }
+
+  /** Can a singer this gate heard still be heard (the next time it sings)? */
+  _stillSings(singer, ear) {
+    if (singer.type !== 'creature') return true; // (a fountain never leaves)
+    if (singer.reachedFor) return false;
+    // Through a door it is in the ear only while it sounds
+    return ear.has(singer) || (singer.area !== this.area && Gate._stillThere(singer));
   }
 
   /**
@@ -456,6 +479,7 @@ class Gate extends Entity {
     this._fade = 0;
     this._inProgressSinceMs = null;
     this._applyLook();
+    if (this._follower) this._flashedNotes = this._follower.newest();
     this._flashMismatch();
   }
 

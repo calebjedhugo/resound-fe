@@ -1,7 +1,8 @@
 /**
  * What a gate hears, on its staff (DESIGN.md "Right notes turn green, wrong
  * ones show red"): the notes that are RIGHT SO FAR lit green, and each WRONG
- * one written in red where it would stand. The staff's texture is shared by
+ * one written in red where it would stand; and, on a timed gate, a bar that
+ * moves over it with the song. The staff's texture is shared by
  * every display of that staff, so nothing is ever drawn into it: a display
  * lays noteheads of its own over its planes, one draw per plane and colour.
  *
@@ -14,13 +15,13 @@ import { getKeySignature } from 'resound-notation/lib/keySignatures';
 import { CLEF_CONSTANTS, pitchToStaffY } from 'resound-notation/lib/notePositions';
 import SongMatcher from 'core/SongMatcher';
 import { midiOf, parsePitch } from 'core/pitch';
+import { onsetKey } from 'core/phraseFollower';
 
 // The room a notehead and an accidental take up (viewBox units, half sizes)
 const HEAD_BOX = { halfWidth: 14, halfHeight: 9 };
 const SIGN_BOX = { halfWidth: 10, halfHeight: 26 };
-
-/** One note of a song: when it is struck, and what it sounds as. */
-export const onsetKey = (beat, pitch) => `${beat}|${midiOf(pitch)}`;
+const TOP_LINE = 10; // staff lines, from a staff's y
+const BOTTOM_LINE = 90;
 
 // --- Where the noteheads are ------------------------------------------------
 
@@ -107,6 +108,58 @@ export function readStaves(svg) {
   return { staves, taken };
 }
 
+const numberIn = (element, name) => Number(element.getAttribute(name));
+
+/**
+ * Where each beat of the song stands: per system, the x of everything written
+ * in it by the beat it is written at, and the box its staves fill.
+ * @param {SVGElement} svg
+ * @param {?number[]} timeSignature
+ * @returns {Array<{system: string, top: number, bottom: number,
+ *   stops: Array<{beat: number, x: number}>}>} in the song's order, every
+ *   system's last stop its end (its last bar line)
+ */
+export function readTimeline(svg, timeSignature) {
+  const [count, unit] = timeSignature || [4, 4];
+  const measure = (count * 4) / unit;
+  const systems = new Map();
+  for (const staff of svg.querySelectorAll('[data-system-index]')) {
+    const system = staff.getAttribute('data-system-index');
+    if (!systems.has(system)) {
+      systems.set(system, { system, top: Infinity, bottom: -Infinity, xs: new Map() });
+    }
+    const entry = systems.get(system);
+    const { x, y } = offsetIn(svg, staff);
+    entry.top = Math.min(entry.top, y + TOP_LINE);
+    entry.bottom = Math.max(entry.bottom, y + BOTTOM_LINE);
+    const from = numberIn(staff, 'data-start-measure') * measure;
+    for (const written of staff.querySelectorAll('[data-beat]')) {
+      const beat = from + numberIn(written, 'data-beat');
+      const at = offsetIn(svg, written).x;
+      entry.xs.set(beat, Math.min(at, entry.xs.get(beat) ?? Infinity));
+    }
+    const lines = [...staff.querySelectorAll('.staff-line')].map((line) => numberIn(line, 'x2'));
+    const end = (numberIn(staff, 'data-end-measure') + 1) * measure;
+    // (a voice sharing another's staff draws no lines of its own)
+    if (lines.length > 0) entry.xs.set(end, x + Math.max(...lines));
+  }
+  return [...systems.values()].map(({ xs, ...entry }) => ({
+    ...entry,
+    stops: [...xs].map(([beat, x]) => ({ beat, x })).sort((a, b) => a.beat - b.beat),
+  }));
+}
+
+/** Where `beat` of the song stands: its system and x (null: nowhere). */
+export function placeOfBeat(timeline, beat) {
+  const entry = timeline.find(({ stops }) => beat < stops[stops.length - 1].beat);
+  if (!entry) return null;
+  const { stops } = entry;
+  const next = stops.findIndex((stop) => stop.beat > beat);
+  if (next === 0) return { ...entry, x: stops[0].x };
+  const [a, b] = [stops[next - 1], stops[next]];
+  return { ...entry, x: a.x + ((beat - a.beat) / (b.beat - a.beat)) * (b.x - a.x) };
+}
+
 // --- The ink ----------------------------------------------------------------
 
 // One texture for the whole game, a cell per thing drawn: the noteheads in
@@ -119,6 +172,7 @@ const CELLS = [
   ...HEADS.map((shape) => `wrong-${shape}`),
   ...Object.values(SIGNS),
   'ledger',
+  'bar',
 ];
 const PROBE = [
   { pitch: 'G4', length: '1/1' },
@@ -133,6 +187,7 @@ const GLOW_BLUR = 13; // units
 const GLOW_PASSES = 3;
 const EDGE = 3; // how much wider than a black head its colour covers (units)
 const LEDGER = { halfWidth: 20, thickness: 4 };
+const BAR = { ink: '#2b6cf0', glow: 'rgba(120, 190, 255, 0.9)', width: 5 };
 
 let ink = null; // the texture
 
@@ -194,6 +249,10 @@ export function noteInk() {
   const { halfWidth, thickness } = LEDGER;
   line.rect(-halfWidth, -thickness / 2, 2 * halfWidth, thickness);
   drawCell(ctx, 'ledger', line, { ...WRONG, glow: 'transparent' });
+  // (taller than its cell: the bar is stretched to its staves' height)
+  const bar = new Path2D();
+  bar.rect(-BAR.width / 2, -CELL.height, BAR.width, 2 * CELL.height);
+  drawCell(ctx, 'bar', bar, BAR);
   ink = new THREE.CanvasTexture(canvas);
   ink.colorSpace = THREE.SRGBColorSpace;
   return ink;
@@ -251,14 +310,14 @@ class InkLayer {
     });
   }
 
-  /** Put a cell of ink at (x, y), viewBox units. */
-  place(quad, { cell, x, y }) {
+  /** Put a cell of ink at (x, y), viewBox units, stretched to `height`. */
+  place(quad, { cell, x, y, height = CELL.height }) {
     const { position, uv } = this.geometry.attributes;
     const [left, top, boxWidth, boxHeight] = this.viewBox;
     CORNERS.forEach(([cx, cy], corner) => {
       const v = quad * 4 + corner;
       const px = x + (cx - 0.5) * CELL.width;
-      const py = y + (0.5 - cy) * CELL.height;
+      const py = y + (0.5 - cy) * height;
       position.array[v * 3] = ((px - left) / boxWidth - 0.5) * this.size.width;
       position.array[v * 3 + 1] = (0.5 - (py - top) / boxHeight) * this.size.height;
       uv.array[v * 2] = (CELLS.indexOf(cell) + cx) / CELLS.length;
@@ -325,13 +384,39 @@ export class RightNotes {
   }
 }
 
+const BAR_LEVEL = 0.8;
+const BAR_PAST = 14; // how far it reaches past its staves (units)
+
+/** The bar that moves over one display's staff with the song. */
+export class SongBar {
+  constructor(planes, size, { timeline, viewBox }) {
+    this.timeline = timeline;
+    this.level = 0;
+    this.layer = new InkLayer(1, planes, size, viewBox);
+  }
+
+  /** @param {?number} beat - of the song; null: it fades where it stands */
+  update(beat, deltaTime) {
+    const place = beat === null ? null : placeOfBeat(this.timeline, beat);
+    if (place) {
+      const { x, top, bottom } = place;
+      this.at = { system: place.system, x };
+      const height = bottom - top + 2 * BAR_PAST;
+      this.layer.place(0, { cell: 'bar', x, y: (top + bottom) / 2, height });
+    }
+    const level = eased(this.level, Boolean(place), deltaTime);
+    if (level === this.level) return;
+    this.level = level;
+    this.layer.fade(0, level * BAR_LEVEL);
+    this.layer.show(level > 0);
+  }
+}
+
 // --- Wrong notes ------------------------------------------------------------
 
 const MAX_WRONG = 8; // shown at once
 const QUADS_EACH = 14; // its head, its accidental, and ledger lines
 const SIGN_OFFSET = 30; // head centre back to accidental centre (the engraver's)
-const TOP_LINE = 10; // staff lines, from a staff's y
-const BOTTOM_LINE = 90;
 const LINE_STEP = 20;
 
 const overlaps = (a, b) =>
@@ -347,7 +432,7 @@ function keyAlteration(keySignature, letter) {
 
 /**
  * Where a wrong note is written: on the staff nearest its pitch, in line with
- * the note that was due (`beat`), stepping right until it is clear of what
+ * the note that was due (`beat`), or between notes where `beat` stands, stepping right until it is clear of what
  * stands there, with the accidental it needs. A right pitch at the wrong time
  * is that very note, in red.
  * @param {{pitch: string, beat: number}} note
@@ -357,14 +442,15 @@ function keyAlteration(keySignature, letter) {
  * @returns {{quads: Array<{cell, x, y}>, boxes: object[]}}
  */
 export function writeWrongNote({ pitch, beat }, engraving, keySignature, others = []) {
-  const { heads, staves, taken, viewBox } = engraving;
+  const { heads, staves, taken, viewBox, timeline = [] } = engraving;
   const struck = heads.filter((head) => head.beat === beat);
+  const between = struck.length > 0 ? null : placeOfBeat(timeline, beat);
   const column = struck.length > 0 ? struck : heads;
-  const due = column.find((head) => head.midi === midiOf(pitch));
+  const due = !between && column.find((head) => head.midi === midiOf(pitch));
   if (due) {
     return { quads: [{ cell: `wrong-${due.shape}`, x: due.x, y: due.y }], boxes: [] };
   }
-  const [{ shape, system }] = column;
+  const { shape, system } = between ? { shape: 'black', system: between.system } : column[0];
   const heights = staves
     .filter((staff) => staff.system === system)
     .map((staff) => ({ staff, y: pitchToStaffY(pitch, staff.clef) }));
@@ -385,7 +471,7 @@ export function writeWrongNote({ pitch, beat }, engraving, keySignature, others 
   ];
   const standing = [...heads.map((head) => ({ ...head, ...HEAD_BOX })), ...taken, ...others];
   const rightmost = viewBox[0] + viewBox[2] - 2 * HEAD_BOX.halfWidth;
-  let x = Math.min(...column.map((head) => head.x));
+  let x = between ? between.x : Math.min(...column.map((head) => head.x));
   while (
     x < rightmost &&
     boxesAt(x).some((box) => standing.some((other) => overlaps(box, other)))

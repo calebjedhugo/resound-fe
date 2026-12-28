@@ -30,7 +30,6 @@
 import { worldNow, worldTempo } from 'core/worldTime';
 import ListeningManager, { CHORD_SPREAD_BEATS } from 'core/ListeningManager';
 import SongMatcher from 'core/SongMatcher';
-import { samePitch } from 'core/pitch';
 
 // Silence (in beats) that separates UTTERANCES — used only to segment the
 // heard stream for the debug readout's note count. Matching itself requires
@@ -80,30 +79,6 @@ function groupIsPartOfOnset(group, onset) {
   });
 }
 
-/**
- * What was wrong with the sound that ended a take: each note that was not one
- * of those due, and the beat of the onset it came in place of (`right`: the
- * onsets heard before it). A right pitch at the wrong time or length is wrong
- * too; a note that never came is no wrong note, nor are those that did.
- * @returns {Array<{pitch: string, beat: number}>}
- */
-function wrongNotes(group, onsets, right) {
-  // (each judgment groups the notes afresh: the same note is another object)
-  const last = right[right.length - 1];
-  const wasRight = (note) =>
-    last.heard.some((n) => n.timestamp === note.timestamp && samePitch(n.pitch, note.pitch));
-  const fresh = last ? group.notes.filter((note) => !wasRight(note)) : group.notes;
-  // It came with the last right onset, or that chord still lacked a member:
-  // else the next one was due
-  const sameOnset =
-    last &&
-    (fresh.length < group.notes.length ||
-      last.heard.length < onsets[right.length - 1].notes.length);
-  const { beat, notes } = onsets[Math.min(right.length - (sameOnset ? 1 : 0), onsets.length - 1)];
-  const strangers = fresh.filter((n) => !notes.some((m) => samePitch(n.pitch, m.pitch)));
-  return (strangers.length > 0 ? strangers : fresh).map(({ pitch }) => ({ pitch, beat }));
-}
-
 /** The unused group nearest `beat`, within the tolerance (or undefined). */
 function groupNear(groups, used, beat) {
   let best;
@@ -127,9 +102,7 @@ function groupNear(groups, used, beat) {
  *   more). 'in-progress' = a
  *   correct performance is UNDERWAY (every onset due so far matches, nothing
  *   extra, the trailing silence hasn't elapsed yet) — used by play-to-pass
- *   gates to open AS the song is performed; `listener._rightSoFar` is then
- *   the song's onsets heard so far, `{ beat, heard: notes }` each (of the
- *   performance furthest along; null on any other verdict). 'mismatch' = a wrong note just
+ *   gates to open AS the song is performed. 'mismatch' = a wrong note just
  *   landed and no alignment survives (flash feedback at once — ruled
  *   2026-07-16). false = nothing to judge.
  */
@@ -210,8 +183,6 @@ function turnAt(horizon, beat) {
  * to the verdict's next turn.
  */
 function judge(listener, tempo, nowMs, horizon) {
-  const before = listener._rightBefore; // the take under way till now, if any
-  listener._rightSoFar = null;
   const msPerBeat = 60000 / tempo;
   const groups = ListeningManager.groupNotesByBeat(
     listener.capturedNotes,
@@ -248,7 +219,6 @@ function judge(listener, tempo, nowMs, horizon) {
     // Every target onset due so far must have a matching heard group
     let aligned = judgeable;
     const used = new Set();
-    const right = [];
     if (aligned) {
       for (const onset of timeline.onsets) {
         const want = anchorBeat + onset.beat;
@@ -278,7 +248,6 @@ function judge(listener, tempo, nowMs, horizon) {
           // still land (their sources sound a frame or two apart). Still
           // in progress — the fade never flickers on a correct chord.
           used.add(group);
-          right.push({ beat: onset.beat, heard: group.notes });
           turnAt(horizon, group.beat + CHORD_SPREAD_BEATS);
           break;
         }
@@ -287,7 +256,6 @@ function judge(listener, tempo, nowMs, horizon) {
           break;
         }
         used.add(group);
-        right.push({ beat: onset.beat, heard: group.notes });
       }
     }
     if (aligned) {
@@ -321,24 +289,16 @@ function judge(listener, tempo, nowMs, horizon) {
             lastNoteMs,
             singers,
           };
-          listener._rightSoFar = null;
-          listener._rightBefore = null;
           return true;
         }
         inProgress = true; // could still complete — don't report a miss yet
-        if (!listener._rightSoFar || right.length > listener._rightSoFar.length) {
-          listener._rightSoFar = right;
-        }
       }
     }
   }
   // A correct performance is underway but not yet complete — report it so
   // play-to-pass gates can open mid-performance. (Fountains ignore anything
   // that isn't `true`, so their exact-full-match semantics are unchanged.)
-  if (inProgress) {
-    listener._rightBefore = listener._rightSoFar;
-    return 'in-progress';
-  }
+  if (inProgress) return 'in-progress';
 
   // Nothing aligned and nothing underway: the newest sound is a WRONG note.
   // Judge it IMMEDIATELY (ruled 2026-07-16, superseding the wait-for-
@@ -358,12 +318,9 @@ function judge(listener, tempo, nowMs, horizon) {
     listener._lastJudgedStartBeat !== undefined &&
     lastGroup.beat <= listener._lastJudgedStartBeat
   ) {
-    listener._rightBefore = null;
     return false;
   }
   listener._lastJudgedStartBeat = lastGroup.beat;
-  listener._wrongNotes = wrongNotes(lastGroup, timeline.onsets, before || []);
-  listener._rightBefore = null;
   const phrases = SongMatcher.phrasesFromBeatGroups(groups, PHRASE_GAP_BEATS);
   listener.lastPhraseResult = {
     noteCount: phrases[phrases.length - 1].elements.length,

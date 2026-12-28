@@ -363,8 +363,19 @@ automated playtesters can observe them.)
   own staff, at both faces of a door:
   - **Chord gate**: a note is green while the gate hears it, and fades when
     its voice leaves or is taken. A wrong voice changes no green note.
-  - **Timed gate**: notes turn green one by one as they are sung in time; a
-    wrong note or a lapse clears them.
+  - **Timed gate**: each written note is judged BY ITSELF (2026-12-27 — the
+    designer: "the notes need to stay green so that I can see which notes are
+    working"). Sung right (pitch, length, time) it turns green and stays so
+    until the song comes round to it again and it is missing, or its singer is
+    taken or leaves the gate's ear; what else sounds changes nothing. A voice
+    resting between its songs keeps its green. Two singers on one written note
+    are not right: the gate wants one. For the eyes only: the gate still opens
+    on the whole song, right and together, and locks out as before.
+  - **A bar moves over a timed gate's staff** with the song (the designer: "a
+    playback bar to let me know where we are in the measure"), while the gate
+    hears some of it right. The song may begin on any beat, so the bar follows
+    the beginning that makes the most of what is sung right, and changes only
+    for a better one. None on a chord gate, or an open one.
   - **Solved**: all green until the gate shuts. A face that is always open
     was never solved and never lights.
   - Green INK and a glow, so it reads by brightness too. It confirms only what
@@ -374,7 +385,9 @@ automated playtesters can observe them.)
     with the accidental and ledger lines it needs, in line with the note that
     was due and never on top of one. On a chord gate it stays while the gate
     hears it (all green and still shut = look for the red one); on a timed
-    gate, as long as the gate glows red. A right pitch at the wrong time is
+    gate, until the song comes round again without it (a gate that hears none
+    of its song right shows it as long as it glows red). A right pitch at the
+    wrong time is red where it was sung; held too long or too short, it is
     that very note in red. A song that only stops short shows none.
 - **Voices fade in and out like real sound** (ruled 2026-12-27 — the designer:
   "When I'm just in range of a creature, it should be barely audible and only

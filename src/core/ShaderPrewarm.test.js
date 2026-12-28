@@ -255,12 +255,12 @@ describe('Every look gameplay can show is compiled behind the start gate', () =>
     entity.dispose();
   });
 
-  it('a staff with a note lit green, and a wrong one in red', () => {
+  it('a staff with a note lit green, a wrong one in red, and the bar over it', () => {
     const gate = new Gate({ x: 0, y: 0, z: 0 }, staffSong('F#4'));
     const [plane] = planesOf(gate);
-    gate.notationDisplay.showHeard(() => true, [{ pitch: 'C3', beat: 0 }], 0.016);
+    gate.notationDisplay.showHeard(() => true, [{ pitch: 'C3', beat: 0 }], 0.016, 0);
 
-    expect(plane.children.map((notes) => notes.visible)).toEqual([true, true]);
+    expect(plane.children.map((notes) => notes.visible)).toEqual([true, true, true]);
     expect(coldPrograms(gate.mesh)).toEqual([]);
     gate.dispose();
   });
