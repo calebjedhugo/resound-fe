@@ -385,6 +385,9 @@ automated playtesters can observe them.)
     the pole takes the key or lets it out (it sings through both). Once every
     note of its song is there and it is still shut (another voice sings the
     key's note), what is wrong shows again.
+  - **Who sings a wrong note is left to the ear** (ruled 2026-12-27): its
+    creature shows nothing, even one far off or behind a wall that only just
+    reaches the gate.
   - Green INK and a glow, so it reads by brightness too. It confirms only what
     was brought to the gate; it never says which creature to fetch.
   - **A wrong note is written on the staff in red** (the designer, 2026-12-27:
