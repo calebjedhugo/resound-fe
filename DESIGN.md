@@ -382,7 +382,7 @@ automated playtesters can observe them.)
     designer, 2026-12-27: "The gate says that it has a wrong note, but if I
     deploy the orb that I'm holding, the gate will open"). The key put back
     opens it whatever else sounds, so nothing there is in the way, nor while
-    the key pours out of the pole, singing already. Once every
+    the pole takes the key or lets it out (it sings through both). Once every
     note of its song is there and it is still shut (another voice sings the
     key's note), what is wrong shows again.
   - Green INK and a glow, so it reads by brightness too. It confirms only what

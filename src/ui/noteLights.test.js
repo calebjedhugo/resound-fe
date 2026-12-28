@@ -349,11 +349,17 @@ describe('Wrong notes show in red', () => {
     await runBeats(4);
     expect(gate.isOpen).toBe(true);
     key.reachedFor = true;
+    hold(gate, 'C#2'); // a stranger, come since it opened
     gate.constructor.keyTaken(key);
-    key.hold();
-    await runBeats(1);
-    hold(gate, 'C#2'); // a stranger, come since
     const reds = new Set();
+    // The pole is on its way: the key sings until it gets there
+    for (let i = 0; i < 20; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await runBeats(0.05);
+      reds.add(`${redOn(gate)} ${gate._mismatchFlashUntil}`);
+    }
+    expect([greenOn(gate).length, gate.isOpen]).toEqual([3, false]);
+    key.hold();
     for (let i = 0; i < 30; i += 1) {
       // eslint-disable-next-line no-await-in-loop
       await runBeats(0.1);
