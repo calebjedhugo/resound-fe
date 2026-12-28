@@ -469,6 +469,14 @@ function createTestContext(options = {}) {
       ) {
         return;
       }
+      // A step back out of a doorway the way they came in (as in motion.js):
+      // asked from where they stand, as the harness has already moved them
+      const wish = { x: position.x, z: position.z };
+      position.x = oldX;
+      position.z = oldZ;
+      if (PortalManager.stepBack(wish)) return;
+      position.x = wish.x;
+      position.z = wish.z;
       const priorLevel = gameState.player.elevation;
       const opts = {
         radius: PLAYER_COLLISION_RADIUS,

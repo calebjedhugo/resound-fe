@@ -128,18 +128,16 @@ describe('PortalManager crossing', () => {
     expect(-Math.cos(yaw)).toBeCloseTo(-1);
   });
 
-  it('backing out the way you came means you exited the DESTINATION gate', async () => {
+  it('leaving the doorway on the far side: the destination, plain walking', async () => {
     gate.open();
 
     await stepTo(5 * WORLD_SCALE, 2 * WORLD_SCALE + 1); // in: committed
     expect(gameState.currentPuzzle.id).toBe('portal-b');
 
-    // Step back out the south face — of the PARTNER's cell (5, 7). You
-    // still teleported; the way home is one more step through the door.
-    await stepTo(5 * WORLD_SCALE, 7 * WORLD_SCALE + 2.5);
+    await stepTo(5 * WORLD_SCALE, 7 * WORLD_SCALE - 2.5);
 
     expect(gameState.currentPuzzle.id).toBe('portal-b');
-    expect(gameState.player.position.z).toBeCloseTo(7 * WORLD_SCALE + 2.5);
+    expect(gameState.player.position.z).toBeCloseTo(7 * WORLD_SCALE - 2.5);
   });
 
   it('the crossing callback receives the destination puzzle AND the arrival gate', async () => {
@@ -1314,7 +1312,7 @@ describe('PortalManager same-puzzle door (in-level teleporter)', () => {
     expect(doorB.isOpen).toBe(true);
   });
 
-  it('the doorway occupant sees no views: they simply stand in the destination', async () => {
+  it('the doorway occupant stands in the destination, but for the side they came in by: it shows where they were', async () => {
     const renderer = {
       clippingPlanes: [],
       renderCalls: [],
@@ -1332,10 +1330,12 @@ describe('PortalManager same-puzzle door (in-level teleporter)', () => {
 
     PortalManager.renderPortals(renderer, camera);
 
-    // The world on every side of the occupant (behind included) is the real
-    // thing — the occupied door draws NO portal views, and no green shell
+    // Ahead and to the sides the world is the real thing; behind them (they
+    // walked in from the south) one panel shows the area they left, never
+    // this one's wall (2026-12-27). No green shell
     const visible = doorB.mesh.children.filter((c) => c._isPortalSurface && c.visible);
-    expect(visible).toHaveLength(0);
+    expect(visible).toHaveLength(1);
+    expect(visible[0].position.z).toBeGreaterThan(0);
     expect(doorB.mesh.material.opacity).toBe(0);
   });
 
@@ -1455,8 +1455,10 @@ describe('PortalManager same-puzzle door (in-level teleporter)', () => {
 
     const visible = doorA.mesh.children.filter((c) => c._isPortalSurface && c.visible);
     // Inside the cell every panel is live (the doorway is a box of windows)
-    expect(visible).toHaveLength(4);
-    expect(renderer.renderCalls).toHaveLength(4);
+    // but the one at their back, where they still stand in this area
+    expect(visible).toHaveLength(3);
+    expect(renderer.renderCalls).toHaveLength(3);
+    expect(visible.some((c) => c.position.z > 0)).toBe(false);
     // The south approach's surface sits on the NORTH panel — 2.7 units past
     // the commit point, unreachable by an uncommitted camera
     expect(visible.some((c) => c.position.z < 0 && c.position.x === 0)).toBe(true);
@@ -2057,16 +2059,16 @@ describe('Walked door crossings (real player input through the movement stack)',
     expect(gameState.player.position.x).toBeCloseTo(5 * WORLD_SCALE - 1);
     expect(doorB.isOpen).toBe(true);
 
-    // ...and straight back out at full stride. Walking through consumes
-    // nothing (2026-11-25: a door is open while its song loops — this one
-    // was opened outright, so it stays open).
+    // ...and straight back out at full stride, the way they came: at
+    // door-a's own south side again (2026-12-27; it used to be door-b's).
+    // Walking through consumes nothing.
     ctx.holdKey('s');
     await ctx.tick(625); // 2.5 units south
     ctx.releaseKey('s');
     expect(gameState.currentPuzzle.id).toBe('portal-self');
     expect(gameState.player.position.x).toBeCloseTo(5 * WORLD_SCALE - 1);
     // (precision 0: the arrival-offset clamp trims up to ~0.15 units)
-    expect(gameState.player.position.z).toBeCloseTo(8 * WORLD_SCALE + 2.5, 0);
+    expect(gameState.player.position.z).toBeCloseTo(2 * WORLD_SCALE + 2.5, 0);
     await ctx.tick(32);
     expect(doorB.isOpen).toBe(true);
     expect(doorA.isOpen).toBe(true);

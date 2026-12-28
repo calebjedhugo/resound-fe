@@ -25,6 +25,7 @@ import * as THREE from 'three';
 import EntityManager from 'entities/EntityManager';
 import { AreaLight, createSky } from 'entities/EnvironmentLook';
 import { wallHiddenBy } from 'core/portalMath';
+import ListeningManager from 'core/ListeningManager';
 
 // What a wall-hide spec slot holds while it hides nothing
 const HIDE_NOTHING = { x: 0, z: 0, outX: 0, outZ: 0, latEye: 0 };
@@ -62,6 +63,8 @@ class Area {
 
     this.entityManager = new EntityManager(this.group, this);
     this.elevationGrid = null;
+    // Shown, never lived in (becomeScenery)
+    this.scenery = false;
 
     // ONE InstancedMesh holding every wall (PuzzleLoader.buildArea): static
     // scenery drawn in a single call instead of one per wall. A door pass
@@ -106,6 +109,32 @@ class Area {
   /** Advance this area's simulation by one tick. */
   update(deltaTime) {
     this.entityManager.update(deltaTime);
+    this.light.update(this.entities);
+  }
+
+  /**
+   * From now on this area is only LOOKED at: the far side of a door seen
+   * through another door (PortalManager._scenery). Everything in it stands
+   * as it is, silent and deaf; nothing in it moves, is judged or is heard, so
+   * no puzzle can tell that it is drawn. There is no way back: an area the
+   * player comes next to is built live from core/WorldMemory.
+   */
+  becomeScenery() {
+    this.scenery = true;
+    for (const entity of this.entities) {
+      ListeningManager.unregisterListener(entity);
+      if (entity.type === 'creature') entity.hold();
+      else if (entity.type === 'fountain' && entity.instrument) entity.instrument.dispose();
+      else if (entity.type === 'gate') entity.standAsScenery();
+    }
+    this.light.update(this.entities);
+  }
+
+  /** A frame of an area that is scenery: its creatures' glow, nothing else. */
+  updateScenery(deltaTime) {
+    for (const entity of this.entities) {
+      if (entity.type === 'creature') entity.updateLook(deltaTime);
+    }
     this.light.update(this.entities);
   }
 

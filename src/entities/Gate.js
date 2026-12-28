@@ -329,11 +329,7 @@ class Gate extends Entity {
    * opens it, and a wrong note snaps it back to solid with the red flash.
    */
   update(deltaTime) {
-    // Lit by its own area's singing creatures (known once it is placed)
-    if (this.area && this._litBy !== this.area && this.mesh) {
-      this._litBy = this.area;
-      bindAreaLight(this.mesh.material, this.area.light);
-    }
+    this._bindLight();
     this._updateMismatchFlash();
     this._updateHushFlash(deltaTime);
     this._watchField();
@@ -354,6 +350,19 @@ class Gate extends Entity {
     else this._judgePerformance();
     this._updateFade(deltaTime);
     this._lightNotes(deltaTime);
+  }
+
+  /** Lit by its own area's singing creatures (known once it is placed). */
+  _bindLight() {
+    if (!this.area || this._litBy === this.area || !this.mesh) return;
+    this._litBy = this.area;
+    bindAreaLight(this.mesh.material, this.area.light);
+  }
+
+  /** Its look in an area that is only looked at (Area.becomeScenery). */
+  standAsScenery() {
+    this._bindLight();
+    if (this.isOpen) this._lightNotes();
   }
 
   /**

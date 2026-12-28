@@ -63,6 +63,11 @@ const MIN_EYE_DISTANCE = 0.05;
 // — the panels stay fully opaque, always.
 const MIN_RENDER_EYE_DISTANCE = 0.5;
 
+// The near plane of a pass framed by its doorway
+const PASS_NEAR = 0.1;
+
+const UP = new THREE.Vector3(0, 1, 0);
+
 // Bounding-sphere radius of the doorway quad (WORLD_SCALE square: half-
 // diagonal ≈ 2.13) with margin. Panels outside the player's view frustum
 // skip their pass — each open face otherwise re-renders the whole scene
@@ -248,6 +253,8 @@ class PortalView {
 
     const mapping = portalMapping(gate.position, sourceFacing, partnerGate.position, partnerFacing);
     this._map = mapping.map;
+    // The turn of the mapping (radians about the vertical), as _map turns
+    this._turn = mapping.theta;
     this._outward = FACING_VECTORS[sourceFacing] || FACING_VECTORS.north;
     // The view direction in NEIGHBOR space (out of the partner's exit face);
     // render() pulls the portal camera back along it near the window plane
@@ -371,7 +378,7 @@ class PortalView {
     }
 
     // frameCorners overwrites the projection every pass; only near/far apply.
-    this._camera = new THREE.PerspectiveCamera(75, 1, 0.1, 500);
+    this._camera = new THREE.PerspectiveCamera(75, 1, PASS_NEAR, 500);
     // DOUBLE-buffered target: each pass WRITES one buffer while every
     // visible surface (this one included) still SHOWS the other — last
     // frame's completed view. That makes doors seen through doors render
@@ -453,6 +460,11 @@ class PortalView {
     if (visible === this._shown) return;
     this._shown = visible;
     this.surface.visible = visible && this._written;
+  }
+
+  /** Is it wished visible (setVisible), written yet or not? */
+  get shown() {
+    return this._shown;
   }
 
   /** Has any pass written this panel yet (is it safe to sample)? */
@@ -700,9 +712,14 @@ class PortalView {
    *   it needs: SUPERSAMPLE, more where a staff's lines are thin): an eye
    *   that only stands in for whoever will see the picture (a straight-on
    *   warm-up) asks for what they need
+   * @param {boolean} [options.onScreen] - draw `camera`'s whole screen as
+   *   seen through the doorway instead of the panel's own quad: for the
+   *   panel at the back of a player in the doorway. Half a step away it is
+   *   several screens wide, and a picture fitted to it was a blur of blocks.
+   *   Right for that camera's main view alone
    */
   render(renderer, camera, options = {}) {
-    const { clipOverride = null, extraWallHide = null } = options;
+    const { clipOverride = null, extraWallHide = null, onScreen = false } = options;
     // The eye must be on the outward side of this face, and the doorway quad
     // inside the player's view: an off-screen panel keeps last frame's
     // texture, and passes run BEFORE the main render, so it re-renders the
@@ -720,14 +737,23 @@ class PortalView {
       options.supersample
     );
 
-    const mappedEye = this.renderEye(eye);
-    this._camera.position.set(mappedEye.x, mappedEye.y, mappedEye.z);
-    frameCorners(
-      this._camera,
-      this._mappedBottomLeft,
-      this._mappedBottomRight,
-      this._mappedTopLeft
-    );
+    const mappedEye = onScreen ? this._map(eye) : this.renderEye(eye);
+    if (onScreen) {
+      this._lookAs(camera, mappedEye);
+      renderer.getDrawingBufferSize(scratchSize);
+    } else {
+      this._camera.near = PASS_NEAR;
+      this._camera.position.set(mappedEye.x, mappedEye.y, mappedEye.z);
+      frameCorners(
+        this._camera,
+        this._mappedBottomLeft,
+        this._mappedBottomRight,
+        this._mappedTopLeft
+      );
+    }
+    const { onScreen: shownAs } = this._seamMaterial.userData.seam;
+    if (onScreen) shownAs.value.set(1 / scratchSize.x, 1 / scratchSize.y, 1);
+    else shownAs.value.z = 0;
 
     // Hide the partner gate's BOX for just this pass (this same door seen
     // from the other side — it would fill the whole view), and its STAFF:
@@ -836,6 +862,20 @@ class PortalView {
       this.surface.visible = this._shown; // safe to sample from now on
     }
     return true; // a pass actually ran (callers track face freshness)
+  }
+
+  /**
+   * Aim the pass camera as the player's own, carried through the doorway: a
+   * picture of their whole screen, which the panel shows pixel for pixel
+   * where it covers it (the seam material's uOnScreen).
+   */
+  _lookAs(camera, mappedEye) {
+    const cam = this._camera;
+    cam.position.set(mappedEye.x, mappedEye.y, mappedEye.z);
+    cam.quaternion.setFromAxisAngle(UP, this._turn).multiply(camera.quaternion);
+    cam.near = camera.near;
+    cam.projectionMatrix.copy(camera.projectionMatrix);
+    cam.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
   }
 
   /**

@@ -178,6 +178,12 @@ const updateCameraDirection = () => {
  * @param {?ElevationGrid} elevationGrid - the player's area's grid
  */
 const settleMove = (oldX, oldZ, elevationGrid) => {
+  // A step back out of a doorway the way they came in returns them there
+  // (PortalManager.stepBack places the camera): it is this frame's move
+  if (gameState.world?.stepBack(camera.position)) {
+    rememberRest(gameState.elevationGrid);
+    return;
+  }
   // Resolve the move with elevation-aware, axis-separated collision response
   // (wall/cliff sliding): walking into a wall or cliff edge at an angle slides
   // ALONG it instead of stopping dead. The mover carries its current layer so

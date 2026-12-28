@@ -1259,14 +1259,34 @@ rulings, in the designer's words where it matters:
   behind the partner — e.g. a door on a grid-edge row against the
   perimeter — would otherwise wedge the player unrecoverably, since the
   per-frame walk step is smaller than the overlap; found & fixed
-  2026-07-10), heading untouched. Every perspective
-  looks out of the gate you teleported to, behind you included, and every
-  exit — backing out the way you came included — is plain walking against
-  the destination's REAL geometry: what you see is what blocks you, and
-  backing out means you exited the destination gate (you still teleported;
-  the way home is one more step through). The commit zone is inset
-  (`DOORWAY_COMMIT_DEPTH`) and re-arms only after a full step out, so
-  cell-edge jitter never flickers the world. The doorway view is drawn on
+  2026-07-10), heading untouched. Ahead and to the sides the world is the
+  destination's REAL geometry: what you see is what blocks you. The commit
+  zone is inset (`DOORWAY_COMMIT_DEPTH`) and re-arms only after a full step
+  out, so cell-edge jitter never flickers the world.
+- **The side you came in by still shows, and leads, where you came from**
+  (ruled 2026-12-27, replacing "every perspective looks out of the gate you
+  teleported to, behind you included; backing out exits the destination
+  gate"). A door usually sits in a wall, so a wall appeared at the player's
+  back as they stepped in and vanished as they stepped out: it read as a
+  bug. In a doorway the panel at that side alone shows the area left
+  (`PortalManager._occupantFaces`; drawn as a picture of the player's own
+  screen, `PortalView.render` `onScreen`), and a step across it goes back
+  (`stepBack`, asked by both walks before they resolve the step), so what is
+  seen is still what blocks. Stepping back (`DOORWAY_BACK_DEPTH`) and on in
+  again (`DOORWAY_GO_ON_DEPTH`) are a quarter unit apart: no flicker at the
+  edge. A door SHUT round the player shows and gives no way back: they leave
+  by its own room, as before.
+- **A door seen through a door is see-through too** (2026-12-27; one door
+  deep). It used to show nothing until the player stood in its area, so it
+  popped up, over whatever was behind it, as they stepped into the door
+  before it. What it shows is SCENERY (`PortalManager._scenery`,
+  `Area.becomeScenery`): the area as the world remembers it, silent, deaf and
+  still, not among the live areas, never saved. Deliberately not a live area:
+  its creatures would push and be heard by the neighbour's sooner than any
+  puzzle was tried with. An area pruned while still in sight that way becomes
+  scenery in place; one the player comes next to is built live and replaces
+  it.
+- **The doorway view, close up.** The doorway view is drawn on
   the FAR plane of the cell (the inside of the opposite panel, facing back
   at the viewer), so an entering camera commits ~2.7 units before it could
   ever touch the view surface — the threshold has no dead frame. The view

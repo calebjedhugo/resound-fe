@@ -94,6 +94,8 @@ class SaveGame {
         inventory: player.inventory,
         activeSlot: player.activeSlot,
         insideDoor: PortalManager.occupiedDoor(),
+        doorSide: PortalManager.doorwayState()?.side ?? null,
+        doorCrossed: PortalManager.doorwayState()?.crossed ?? true,
       },
       activeWaystone,
       hints: HintMemory.performed(),

@@ -524,5 +524,5 @@ export function portalMapping(sourcePosition, sourceFacing, partnerPosition, par
     };
   };
 
-  return { map, outward: { x: op.x, y: 0, z: op.z } };
+  return { map, outward: { x: op.x, y: 0, z: op.z }, theta };
 }

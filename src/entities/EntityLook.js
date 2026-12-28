@@ -392,6 +392,7 @@ export const PANEL_RENDER_ORDER = -1;
 const SEAM_GLSL = /* glsl */ `
   uniform vec3 uSeamTint;
   uniform float uSeamTintAmount;
+  uniform vec3 uOnScreen;
   varying vec3 vSeamEye;
   varying vec3 vSeamWorld;
   varying vec3 vSeamCentre;
@@ -422,7 +423,9 @@ const SEAM_GLSL = /* glsl */ `
 // seam
 const SEAM_FRAGMENT = /* glsl */ `
   float seam = portalSeamAt(vSeamEye, vSeamCentre, vSeamWorld);
-  vec3 texel = texture2D(map, vMapUv).rgb;
+  // The panel's own quad, or the player's screen (uOnScreen)
+  vec2 at = uOnScreen.z > 0.5 ? gl_FragCoord.xy * uOnScreen.xy : vMapUv;
+  vec3 texel = texture2D(map, at).rgb;
   if (seam > 0.001) {
     // A small disc of taps, turned per pixel so its few samples never band
     float spin = 6.2832 * fract(52.9829 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584))));
@@ -431,7 +434,7 @@ const SEAM_FRAGMENT = /* glsl */ `
       float k = float(i) + 0.5;
       float a = spin + k * 2.39996;
       float r = ${SEAM_BLUR.toFixed(3)} * seam * sqrt(k / ${SEAM_TAPS.toFixed(1)});
-      sum += texture2D(map, vMapUv + vec2(cos(a), sin(a)) * r).rgb;
+      sum += texture2D(map, at + vec2(cos(a), sin(a)) * r).rgb;
     }
     texel = mix(sum / ${(SEAM_TAPS + 1).toFixed(1)}, uSeamTint, uSeamTintAmount * seam);
   }
@@ -458,6 +461,7 @@ function addPortalSeam(shader) {
   Object.assign(shader.uniforms, {
     uSeamTint: seam.tint,
     uSeamTintAmount: seam.tintAmount,
+    uOnScreen: seam.onScreen,
   });
   let vertex = afterChunk(
     shader.vertexShader,
@@ -496,6 +500,9 @@ export function createSeamMaterial(map, tint = null) {
   material.userData.seam = {
     tint: { value: displayColour(tint === null ? 0xffffff : tint) },
     tintAmount: { value: tint === null ? 0 : WAYSTONE_SEAM_GOLD },
+    // 1 / the drawing buffer's size, and whether `map` is a picture of the
+    // player's whole screen rather than of this panel (PortalView.render)
+    onScreen: { value: new THREE.Vector3(0, 0, 0) },
   };
   material.onBeforeCompile = addPortalSeam;
   return material;

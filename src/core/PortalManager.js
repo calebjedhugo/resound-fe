@@ -13,8 +13,9 @@
  * - Crossing: stepping INTO an open linked gate's cell commits AT ONCE
  *   (ruled 2026-07-09): the active pointer swaps to the partner's area and
  *   the player stands in the partner's cell at the same offset — they are
- *   IN the new space, and every exit (including backing out the way they
- *   came) is plain walking against the destination's real geometry. No
+ *   IN the new space, and every exit is plain walking against the
+ *   destination's real geometry, but for the side they came in by: it still
+ *   shows the area they left, and a step across it goes back (stepBack). No
  *   rebuild, so the neighbor keeps exactly the state seen through the
  *   doorway; the tape (its held creatures) persists (one world), and the world CLOCK persists
  *   too (one clock).
@@ -69,6 +70,21 @@ import { updateSceneMatrices } from 'core/sceneMatrices';
 import runInIdleSlices from 'core/idleSlices';
 import { WAYSTONE_GOLD } from 'entities/EntityLook';
 import { syncCameraToPlayer } from 'resoundModules/playerControls/motion/motion';
+
+// How far past the screen's edges a door seen through a door still counts as
+// in sight (radians: its picture is drawn in the frame that shows it)
+const SEAM_SLACK = 0.02;
+
+// In a doorway they came through, the player is back in the area they left
+// once a step would bring them this close to the side they came in by: their
+// body still clear of whatever stands behind it...
+const DOORWAY_BACK_DEPTH = PLAYER_COLLISION_RADIUS + 0.03;
+// ...and through again once this far in from it. (A crossing lands them
+// PLAYER_COLLISION_RADIUS + 0.05 in at least: apart, so the edge of a step
+// never flickers the world.)
+const DOORWAY_GO_ON_DEPTH = PLAYER_COLLISION_RADIUS + 0.25;
+
+const NO_FACES = new Set();
 
 // Stable empty list for the common no-seam case (avoids per-frame garbage)
 const NO_SOURCES = Object.freeze([]);
@@ -162,6 +178,12 @@ export function doorTurn(gate, partner) {
   return (b - a + 4) % 4;
 }
 
+/** The side of a cell (a facing) the offset (x, z) from its centre lies toward. */
+function sideOf({ x, z }) {
+  if (Math.abs(x) > Math.abs(z)) return x > 0 ? 'east' : 'west';
+  return z > 0 ? 'south' : 'north';
+}
+
 /** `facing` after `turn` clockwise quarter turns. */
 export function turnedFacing(facing, turn) {
   const i = FACING_ORDER.indexOf(facing);
@@ -233,6 +255,13 @@ class PortalManager {
     this._mainScene = null;
     this._activeArea = null;
     this._areas = new Map(); // puzzleId -> live Area (includes the active one)
+    // puzzleId -> an Area only LOOKED at: the far side of a neighbour's open
+    // door, seen through an open door of ours (_loadScenery). Never in
+    // _areas: nothing in it is simulated, heard, judged or saved
+    this._scenery = new Map();
+    this._sceneryLoading = new Set();
+    this._neighborsLoading = new Set();
+    this._sceneryWait = 0; // updates until the next look for doors opened since
     this._doors = []; // one entry per linked gate PAIR with both areas loaded
     this._doorOf = new Map(); // gate -> its entry in _doors
     this._linkedGates = []; // active area's linked gates (crossing + views)
@@ -297,16 +326,22 @@ class PortalManager {
     this._cellCenter = { x: 0, y: 0, z: 0 };
     this._drawingDoors = []; // scratch: the gates a run of door passes draws
     this._passOptions = {}; // scratch: a player pass's PortalView.render options
+    this._duePasses = []; // scratch: the faces of a door an eye is about to draw
+    this._beyondViews = []; // scratch: views shown for one door's passes only
+    this._beyondPlanes = new Float64Array(4 * 4); // ...and the screen's edges
     // Neighbours registered since the last frame, waiting for their idle-time
     // GPU warm-up (_warmInIdleTime: it needs the frame's renderer); its
     // camera and 1x1 target, made on first use
     this._unwarmed = [];
     this._warmCamera = null;
     this._warmTarget = null;
-    // The doorway cell the player currently occupies ({ gate }, else null).
-    // Crossing commits ON ENTRY, so after a swap this is the DESTINATION
-    // gate; it re-arms only once the player walks fully out of the cell
-    // (hysteresis against boundary jitter).
+    // The doorway cell the player currently occupies, else null. Crossing
+    // commits ON ENTRY, so after a swap this is the DESTINATION gate; it
+    // re-arms only once the player walks fully out of the cell (hysteresis
+    // against boundary jitter).
+    // { gate, crossed: came through (false: stepped back into the cell they
+    //   first entered, or never could cross), side: the cell's side (a
+    //   facing) toward the area they came from — unknown: no way back }
     this._insideDoor = null;
     this._transitioning = false;
     this._onCrossed = null;
@@ -349,6 +384,10 @@ class PortalManager {
     for (const area of this._areas.values()) {
       area.dispose();
     }
+    for (const area of this._scenery.values()) area.dispose();
+    this._scenery.clear();
+    this._sceneryLoading.clear();
+    this._neighborsLoading.clear();
     // Voices still queued for its creatures went with them
     AudioPrewarm.reset();
     this._areas.clear();
@@ -408,7 +447,10 @@ class PortalManager {
     if (saved && saved.player.insideDoor) {
       // Saved in a doorway they had crossed: no crossing until they step out
       const gate = this._linkedGates.find((g) => g.gateId === saved.player.insideDoor);
-      if (gate) this._insideDoor = { gate, crossed: true };
+      const { doorSide, doorCrossed } = saved.player;
+      if (gate) {
+        this._insideDoor = { gate, crossed: doorCrossed !== false, side: doorSide || null };
+      }
     }
     return area;
   }
@@ -439,6 +481,13 @@ class PortalManager {
     return this._insideDoor ? this._insideDoor.gate.gateId : null;
   }
 
+  /** That doorway's `{ side, crossed }` (_insideDoor), or null. */
+  doorwayState() {
+    if (!this._insideDoor) return null;
+    const { side = null, crossed } = this._insideDoor;
+    return { side, crossed };
+  }
+
   /** Every loaded area: the active one and its live neighbours. */
   loadedAreas() {
     return [...this._areas.values()];
@@ -466,6 +515,10 @@ class PortalManager {
     for (const area of this._areas.values()) {
       area.update(deltaTime);
     }
+    for (const area of this._scenery.values()) area.updateScenery(deltaTime);
+    // A door that opened since may show what lies beyond the next one
+    this._sceneryWait -= 1;
+    if (this._sceneryWait <= 0) this._loadScenery();
     this._mirrorDoorPairs();
     this._updateTempoGradient(deltaTime);
   }
@@ -488,9 +541,9 @@ class PortalManager {
   /**
    * Per-frame doorway check (PLAYING only). Crossing commits ON ENTRY
    * (ruled 2026-07-09): stepping into an open linked gate's cell teleports
-   * at once — the player is IN the new space, every perspective looks out
-   * of the DESTINATION gate, and every exit (backing out included) is plain
-   * walking against the destination's real geometry. The commit zone is
+   * at once — the player is IN the new space, and every exit is plain
+   * walking against the destination's real geometry, but for the side they
+   * came in by (stepBack). The commit zone is
    * inset by DOORWAY_COMMIT_DEPTH and the occupied cell re-arms only after
    * a full step out, so cell-edge jitter never flickers the world.
    * A door never closes on its occupant: Gate holds itself in occupied
@@ -504,7 +557,13 @@ class PortalManager {
       // swap): roam freely; re-arm once fully out (BODY included: negative
       // inset). Walking through consumes nothing: a door is open until one
       // of its keys is taken (Gate.keyTaken), whoever passes.
-      if (this._playerInCell(this._insideDoor.gate, -PLAYER_COLLISION_RADIUS - 0.05)) return;
+      const { gate, crossed, side } = this._insideDoor;
+      if (this._playerInCell(gate, -PLAYER_COLLISION_RADIUS - 0.05)) {
+        // Stepped back into the cell they first entered, and now on into it
+        // again: through once more
+        if (!crossed && side && gate.isOpen && this._goesOn(gate, side)) this._cross(gate);
+        return;
+      }
       this._insideDoor = null;
       return;
     }
@@ -520,6 +579,79 @@ class PortalManager {
         return;
       }
     }
+  }
+
+  /** How far inside `side` of the gate's cell a spot is (world units). */
+  // eslint-disable-next-line class-methods-use-this
+  _depthFrom(gate, side, { x, z }) {
+    const out = FACING_VECTORS[side];
+    return WORLD_SCALE / 2 - out.x * (x - gate.position.x) - out.z * (z - gate.position.z);
+  }
+
+  /** Has the player, back in the cell they entered by `side`, gone on into it? */
+  _goesOn(gate, side) {
+    const { position } = gameState.player;
+    if (this._depthFrom(gate, side, position) > DOORWAY_GO_ON_DEPTH) {
+      return this._playerInCell(gate);
+    }
+    // ...or up against another side: beyond it too is the other area
+    return FACINGS.some((f) => {
+      const depth = this._depthFrom(gate, f, position);
+      return f !== side && depth > 0 && depth < DOORWAY_BACK_DEPTH;
+    });
+  }
+
+  /**
+   * The player is about to move to `to` (the two walks: motion.js and the
+   * test harness, before they resolve the step). In a doorway they came
+   * through, a step back across the side they came in by takes them back:
+   * that side shows where they came from (_occupantFaces), so it is where it
+   * leads, whatever stands behind the door on this side. Only while the door
+   * is open: shut, it shows this area, wall and all, and they leave by its
+   * own room (CollisionDetector.shutGateBlocks).
+   * @param {{x: number, z: number}} to
+   * @returns {boolean} true if they were taken back (the step is spent)
+   */
+  stepBack(to) {
+    const inside = this._insideDoor;
+    if (!inside || !inside.crossed || !inside.side || this._transitioning) return false;
+    const { gate, side } = inside;
+    if (!gate.isOpen || !gate.link || !this._areas.has(gate.link.puzzleId)) return false;
+    if (!this._onLayerOf(gate) || !this._playerInCell(gate)) return false;
+    const depth = this._depthFrom(gate, side, to);
+    if (depth >= DOORWAY_BACK_DEPTH) return false;
+    if (depth >= this._depthFrom(gate, side, gameState.player.position)) return false;
+    this._cross(gate, { back: true });
+    return !this._insideDoor || this._insideDoor.gate !== gate;
+  }
+
+  /** Is the player on the storey this gate stands on? */
+  // eslint-disable-next-line class-methods-use-this
+  _onLayerOf(gate) {
+    return Math.round(gate.position.y / ELEVATION_HEIGHT) === gameState.player.elevation;
+  }
+
+  /**
+   * Which faces of `gate` show to a player standing IN its cell (null: they
+   * are not, so all of them). The two linked cells are one place, and the
+   * player is on one side of it: come through, all round them is this area
+   * but for the side they came in by, whose panel shows the area they left
+   * (it used to show this area's wall there, which vanished as they walked
+   * out: playtest, 2026-12-27). On the near side it is the other way round.
+   * A face's panel hangs on the OPPOSITE side of the cell.
+   * @returns {?Set<string>} facings
+   */
+  _occupantFaces(gate) {
+    if (!this._activeArea || gate.area !== this._activeArea) return null;
+    if (!this._onLayerOf(gate) || !this._playerInCell(gate)) return null;
+    const inside = this._insideDoor && this._insideDoor.gate === gate ? this._insideDoor : null;
+    const { position } = gameState.player;
+    const side = inside
+      ? inside.side
+      : sideOf({ x: position.x - gate.position.x, z: position.z - gate.position.z });
+    if (!side) return NO_FACES;
+    const behind = OPPOSITE_FACING[side];
+    return new Set(FACINGS.filter((f) => (f === behind) === Boolean(inside && inside.crossed)));
   }
 
   /**
@@ -580,13 +712,6 @@ class PortalManager {
         this._hideGateViews(gate);
         continue; // eslint-disable-line no-continue
       }
-      if (this._insideDoor && this._insideDoor.gate === gate) {
-        // The doorway's occupant is simply IN the destination: the world on
-        // every side of them (behind included) is the real thing — no views
-        // (an open gate already has no shell of any kind)
-        this._hideGateViews(gate);
-        continue; // eslint-disable-line no-continue
-      }
       doors.push(gate);
     }
     this._renderDoors(doors, renderer, camera);
@@ -615,6 +740,9 @@ class PortalManager {
         this._hideGateViews(gate);
         this._views.set(gate, null); // dangling link: the gate stays an ordinary gate
       }
+      const only = this._occupantFaces(gate);
+      const faces = only && this._views.get(gate);
+      if (faces) for (const [f, view] of faces) if (!only.has(f)) view.setVisible(false);
     }
     const drawn = this._flushWarmUps(gates, renderer, camera);
     for (const gate of gates) {
@@ -781,7 +909,18 @@ class PortalManager {
     // (Found for the first face that renders.) Every face is materialized
     // before any renders (_renderDoors); fall back to per-panel clips if the
     // approach face somehow is not (defensive).
-    let approachView;
+    // From inside the cell, the panel behind a player who came through is the
+    // only one, and clips by its own plane alone (the approach it would share
+    // is the other way)
+    const atBack = Boolean(
+      this._insideDoor &&
+        this._insideDoor.gate === gate &&
+        this._insideDoor.crossed &&
+        this._occupantFaces(gate)
+    );
+    let approachView = atBack ? null : undefined;
+    const due = this._duePasses;
+    due.length = 0;
     for (const f of FACINGS) {
       if (!this._canLookInto(gate, f, camera.position)) continue; // eslint-disable-line no-continue
       const view = faces.get(f);
@@ -789,7 +928,7 @@ class PortalManager {
       // counts as this eye's. _playerFresh drives the mirror sweep (an
       // ELIGIBLE face that was frustum-culled still needs a mirror render);
       // _freshFrame drives the stale rotor.
-      if (!view.inView(camera)) continue; // eslint-disable-line no-continue
+      if (!view.shown || !view.inView(camera)) continue; // eslint-disable-line no-continue
       const footprint = view.footprint(camera, renderer);
       view._screenShare = footprint ? footprint.screenShare : 1;
       if (this._restsThisFrame(view, footprint, camera, camera.position, renderer)) {
@@ -799,6 +938,12 @@ class PortalManager {
         this._panelDrawn = true;
         continue; // eslint-disable-line no-continue
       }
+      due.push({ view, footprint });
+    }
+    if (due.length === 0) return;
+    // What the neighbour's own open doors show, for these passes alone
+    this._showBeyond(gate, due, renderer, camera);
+    for (const { view, footprint } of due) {
       if (approachView === undefined) {
         approachView = faces.get(this._approachFacing(gate, camera)) || null;
       }
@@ -809,12 +954,89 @@ class PortalManager {
       // pass, not just the approach panel's own.
       options.extraWallHide = approachView ? approachView.wallHide(camera) : null;
       options.footprint = footprint;
+      options.onScreen = Boolean(atBack && camera.quaternion && camera.fov);
+      // (A picture of the screen: a target as for a door that fills it)
+      if (options.onScreen) options.footprint = null;
       if (view.render(renderer, camera, options)) {
         this._wrote(view, camera, camera.position);
         view._playerFresh = this._passId;
         this._panelDrawn = true;
       }
     }
+    for (const view of this._beyondViews) view.setVisible(false);
+    this._beyondViews.length = 0;
+    due.length = 0;
+  }
+
+  /**
+   * A door of the player's area is about to be drawn (`due`, the faces of
+   * `gate` the eye looks into): draw first what the open doors of the area
+   * beyond show for the eye as that door maps it, so a door seen through a
+   * door is see-through too, exactly as it will be the moment the player
+   * steps into this one. Only faces some part of `due` can show; they hang in
+   * the neighbour's scene for these passes alone (the caller hides them: each
+   * picture is right for this door's eye only). One door deep.
+   */
+  _showBeyond(gate, due, renderer, camera) {
+    const shown = this._beyondViews;
+    shown.length = 0;
+    const area = due[0].view.neighborArea;
+    if (gate.area !== this._activeArea || area === this._activeArea || !area || area.scenery)
+      return;
+    const doors = area.entityManager.getByType('gate');
+    const partner = this._partnerGate(gate);
+    const leadsOn = (door) =>
+      door !== partner &&
+      door.link &&
+      door.link.puzzleId &&
+      (door.isOpen || door._fade > 0) &&
+      this._views.get(door) !== null; // (null: a dangling link)
+    if (!doors.some(leadsOn)) return;
+
+    // What the eye sees of the neighbour: through each face, its part on screen
+    const posed = Boolean(camera.quaternion && camera.fov);
+    if (posed) viewPlanes(camera.position, camera, this._beyondPlanes, 0, SEAM_SLACK);
+    this._sightsTaken = 0;
+    const sights = [];
+    for (const { view } of due) {
+      const rect = this._sightRect;
+      if (posed && !clipQuad(view.corners, this._beyondPlanes, 4, rect)) continue; // eslint-disable-line no-continue
+      const apex = view.renderEye(camera.position);
+      const sight = this._takeSight(view, posed ? rect : WHOLE_PANEL, apex, view._screenShare);
+      view.sightPlanes(apex, sight.rect, sight.planes);
+      sights.push(sight);
+    }
+    const mapped = due[0].view._map(camera.position);
+    // The player's look and lens, unless the door turns them
+    const turned = partner && doorTurn(gate, partner);
+    const eye = { position: mapped, pose: posed && !turned ? camera : undefined };
+    for (const door of doors) {
+      if (!leadsOn(door) || !this._cellInSight(door, sights)) continue; // eslint-disable-line no-continue
+      const seen = FACINGS.filter((f) => this._canLookInto(door, f, mapped));
+      const made = this._materializeFaces(door);
+      if (made === null) this._views.set(door, null);
+      if (!made) continue; // eslint-disable-line no-continue
+      const faces = this._views.get(door);
+      for (const view of faces.values()) view.setVisible(false);
+      const approach = faces.get(this._approachFacing(door, eye));
+      for (const f of seen) {
+        const view = faces.get(f);
+        if (!this._inSight(view, sights, this._sightRect)) continue; // eslint-disable-line no-continue
+        const footprint = view.footprint(eye, renderer);
+        view._screenShare = footprint ? footprint.screenShare : 1;
+        if (!this._restsThisFrame(view, footprint, camera, mapped, renderer)) {
+          const options = {
+            clipOverride: approach.clipPlane,
+            extraWallHide: approach.wallHide(eye),
+            footprint,
+          };
+          if (view.render(renderer, eye, options)) this._wrote(view, camera, mapped);
+        }
+        view.setVisible(true);
+        shown.push(view);
+      }
+    }
+    for (let i = 0; i < this._sightsTaken; i += 1) this._sightPool[i].view = null;
   }
 
   // A panel covering less than SMALL_PANEL_SHARE of the screen re-renders
@@ -1296,8 +1518,7 @@ class PortalManager {
       this._activeArea &&
         gate.link &&
         gate.link.puzzleId === this._activeArea.id &&
-        (gate.isOpen || gate._fade > 0) &&
-        !(this._insideDoor && this._insideDoor.gate === gate)
+        (gate.isOpen || gate._fade > 0)
     );
   }
 
@@ -1331,7 +1552,6 @@ class PortalManager {
     const stale = [];
     for (const [gate, faces] of this._views) {
       if (!faces || !gate.isOpen) continue; // eslint-disable-line no-continue
-      if (this._insideDoor && this._insideDoor.gate === gate) continue; // eslint-disable-line no-continue
       for (const view of faces.values()) {
         if (!view.surface.visible) continue; // eslint-disable-line no-continue -- hidden = never sampled
         if (this._frameId - (view._freshFrame || 0) > PortalManager.STALE_MAX_FRAMES) {
@@ -1740,15 +1960,29 @@ class PortalManager {
     const wanted = new Set(this._retained.keys());
     if (this._activeArea) wanted.add(this._activeArea.id);
     for (const gate of this._linkedGates) wanted.add(gate.link.puzzleId);
+    const leaving = [];
     for (const [id, area] of [...this._areas]) {
       if (!wanted.has(id)) {
-        this._disposeViews(area);
         // Everything that happened here lives on (core/WorldMemory)
         WorldMemory.snapshot(area);
-        area.dispose();
         this._areas.delete(id);
+        leaving.push(area);
       }
     }
+    // One still in sight, through a door and the next, stays as scenery: the
+    // doors into it keep their pictures. The rest are torn down
+    const inSight = this._sceneryWanted();
+    for (const area of leaving) {
+      if (inSight.has(area.id)) {
+        this._disposeViews(area, { into: false });
+        area.becomeScenery();
+        this._scenery.set(area.id, area);
+      } else {
+        this._disposeViews(area);
+        area.dispose();
+      }
+    }
+    for (const id of [...this._scenery.keys()]) if (!inSight.has(id)) this._dropScenery(id);
     this._retargetViews();
 
     for (const gate of this._linkedGates) {
@@ -1770,18 +2004,94 @@ class PortalManager {
     // The world may move on while the fetch or the idle-time build runs
     const wanted = () =>
       generation === this._generation && !this._areas.has(puzzleId) && this._stillWanted(puzzleId);
+    this._neighborsLoading.add(puzzleId);
     PuzzleLoader.load(puzzleId)
       .then((data) => PuzzleLoader.buildAreaWhenIdle(data, wanted))
       .then((area) => {
         if (!area) return;
         // Same task as the build: complete the moment it is registered
-        this._areas.set(puzzleId, area);
+        this._addArea(area);
         this._rebuildDoors();
         this._unwarmed.push(area);
       })
       .catch(() => {
         // Missing neighbor: crossing will retry the fetch and no-op on failure
+      })
+      .finally(() => {
+        if (generation === this._generation) this._neighborsLoading.delete(puzzleId);
       });
+  }
+
+  /** `area` is live from now on; the scenery that stood in for it goes. */
+  _addArea(area) {
+    this._dropScenery(area.id);
+    this._areas.set(area.id, area);
+  }
+
+  // Simulation frames between two looks for doors opened since (_loadScenery)
+  static SCENERY_EVERY = 15;
+
+  /**
+   * The areas two doors away that can be seen: beyond an open door of ours,
+   * and an open door of the neighbour there. Not the live ones.
+   * @returns {Set<string>} puzzle ids
+   */
+  _sceneryWanted() {
+    const wanted = new Set();
+    for (const gate of this._linkedGates) {
+      const near = gate.isOpen ? this._areas.get(gate.link.puzzleId) : null;
+      if (!near || near === this._activeArea) continue; // eslint-disable-line no-continue
+      for (const door of near.entityManager.getByType('gate')) {
+        const id = door.isOpen && door.link ? door.link.puzzleId : null;
+        if (id && !this._areas.has(id)) wanted.add(id);
+      }
+    }
+    return wanted;
+  }
+
+  /**
+   * Build what is seen two doors away, once every neighbour is live (they
+   * matter more). A neighbour's open door used to show nothing until the
+   * player stood in the neighbour's area: it popped up, and hid what was
+   * behind it, the moment they stepped into the door before it (playtest,
+   * 2026-12-27). It is SCENERY, not a live area: made live, its creatures
+   * would push and be heard by the neighbour's sooner than any puzzle was
+   * tried with. A door three doors away still shows nothing.
+   */
+  _loadScenery() {
+    this._sceneryWait = PortalManager.SCENERY_EVERY;
+    if (this._neighborsLoading.size > 0) return;
+    const generation = this._generation;
+    for (const id of this._sceneryWanted()) {
+      if (this._scenery.has(id) || this._sceneryLoading.has(id)) continue; // eslint-disable-line no-continue
+      const wanted = () =>
+        generation === this._generation && !this._scenery.has(id) && this._sceneryWanted().has(id);
+      this._sceneryLoading.add(id);
+      PuzzleLoader.load(id)
+        .then((data) => PuzzleLoader.buildAreaWhenIdle(data, wanted))
+        .then((area) => {
+          if (!area) {
+            this._sceneryLoading.delete(id); // the world moved on meanwhile
+            return;
+          }
+          // Same task as the build: it never sang or heard a note
+          area.becomeScenery();
+          this._scenery.set(id, area);
+          this._unwarmed.push(area);
+          this._sceneryLoading.delete(id);
+        })
+        // A missing one is not asked for again: its door shows nothing
+        .catch(() => {});
+    }
+  }
+
+  _dropScenery(id) {
+    this._sceneryLoading.delete(id);
+    const area = this._scenery.get(id);
+    if (!area) return;
+    this._disposeViews(area);
+    this._scenery.delete(id);
+    area.dispose();
   }
 
   _stillWanted(puzzleId) {
@@ -1819,7 +2129,7 @@ class PortalManager {
     // an active area
     const stillNeighbor = () =>
       generation === this._generation &&
-      this._areas.get(area.id) === area &&
+      (this._areas.get(area.id) === area || this._scenery.get(area.id) === area) &&
       area !== this._activeArea;
     runInIdleSlices(steps, stillNeighbor).catch(() => {
       // A renderer that can't draw now (a lost context): the door's own
@@ -2032,14 +2342,14 @@ class PortalManager {
   }
 
   /**
-   * Free doorway views: those hanging on or looking into `area`, or every
-   * view when no area is given (world teardown).
+   * Free doorway views: those hanging on or (unless `into` is false) looking
+   * into `area`, or every view when no area is given (world teardown).
    */
-  _disposeViews(area = null) {
+  _disposeViews(area = null, { into = true } = {}) {
     for (const [gate, faces] of [...this._views]) {
       const [anyView] = faces ? faces.values() : [];
       const involved =
-        !area || gate.area === area || Boolean(anyView && anyView.neighborArea === area);
+        !area || gate.area === area || Boolean(into && anyView && anyView.neighborArea === area);
       if (involved) {
         if (faces) for (const view of faces.values()) view.dispose();
         this._views.delete(gate);
@@ -2081,7 +2391,8 @@ class PortalManager {
    *   undefined = neighbor area not loaded yet.
    */
   _createView(gate, sourceFacing = gate.facing) {
-    const neighbor = this._areas.get(gate.link.puzzleId);
+    const { puzzleId } = gate.link;
+    const neighbor = this._areas.get(puzzleId) || this._scenery.get(puzzleId);
     if (!neighbor) return undefined;
     const partner = neighbor.entityManager
       .getByType('gate')
@@ -2119,9 +2430,17 @@ class PortalManager {
    * occupant, so entry refuses to commit instead — the cell stays plain
    * walkable space and the player backs out the way they came.
    * @param {Gate} gate
+   * @param {object} [options]
+   * @param {boolean} [options.back] - a step back out the way they came
+   *   (stepBack): the same swap, but they stand on the near side after it
    */
-  async _cross(gate) {
+  async _cross(gate, { back = false } = {}) {
     this._transitioning = true;
+    // The side of the cell toward where they come from
+    const { position } = gameState.player;
+    const side =
+      (this._insideDoor && this._insideDoor.gate === gate && this._insideDoor.side) ||
+      sideOf({ x: position.x - gate.position.x, z: position.z - gate.position.z });
     const { puzzleId, gateId } = gate.link;
 
     let neighbor = this._areas.get(puzzleId);
@@ -2131,7 +2450,7 @@ class PortalManager {
         const data = await PuzzleLoader.load(puzzleId);
         if (generation !== this._generation) return; // the world was left meanwhile
         if (!this._areas.has(puzzleId)) {
-          this._areas.set(puzzleId, PuzzleLoader.buildArea(data));
+          this._addArea(PuzzleLoader.buildArea(data));
           this._rebuildDoors();
         }
         neighbor = this._areas.get(puzzleId);
@@ -2210,8 +2529,12 @@ class PortalManager {
 
     this._afterActiveChange();
     // The player now occupies the DESTINATION face; crossing re-arms once
-    // they walk fully out of its cell, which consumes the opening
-    this._insideDoor = { gate: partner, crossed: true };
+    // they walk fully out of its cell
+    this._insideDoor = {
+      gate: partner,
+      crossed: !back,
+      side: turnedFacing(side, doorTurn(gate, partner)),
+    };
     // Callback gets the destination puzzle AND the arrival gate — an
     // `ending: true` arrival gate triggers the thanks-for-playing overlay
     if (this._onCrossed) this._onCrossed(neighbor.puzzle, partner);
@@ -2252,7 +2575,7 @@ class PortalManager {
       try {
         const data = await PuzzleLoader.load(target.puzzleId);
         area = PuzzleLoader.buildArea(data);
-        this._areas.set(area.id, area);
+        this._addArea(area);
       } catch {
         // Unloadable destination: stay put rather than crash the game
         this._transitioning = false;
