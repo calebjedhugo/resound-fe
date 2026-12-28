@@ -1263,6 +1263,13 @@ rulings, in the designer's words where it matters:
   destination's REAL geometry: what you see is what blocks you. The commit
   zone is inset (`DOORWAY_COMMIT_DEPTH`) and re-arms only after a full step
   out, so cell-edge jitter never flickers the world.
+- **A crossing changes nothing on screen** (2026-12-27). A door's cell exists
+  twice, once in each area, and stepping in swaps which one is drawn. Both
+  are lit the same: inside the cell the creatures' light and the ground's
+  markings fade from one side's to the other's. A doorway close by is drawn
+  as sharp as the room around it, so it does not sharpen as you step
+  through. Known leftover: a creature's glow on a wall BESIDE the doorway,
+  past its cell, still shows from its own side only.
 - **The side you came in by still shows, and leads, where you came from**
   (ruled 2026-12-27, replacing "every perspective looks out of the gate you
   teleported to, behind you included; backing out exits the destination

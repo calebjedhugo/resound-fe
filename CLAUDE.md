@@ -437,6 +437,17 @@ instead of "fixing" it.
   another eye's, old, or outgrown, or (a door into its own area, its
   picture showing a panel of that door) was drawn over such a picture (its
   door-in-a-door copies it: back on screen it draws twice running)
+- **A door's cell is drawn by BOTH its areas and must look the same in
+  each** (2026-12-27), or a crossing flashes: `PortalManager._joinDoorCells`
+  gives each `AreaLight` the far area's creatures and floor
+  (`AreaLight.joinDoors`), and the wall + floor shaders fade between the two
+  across the cell (`DOOR_FRAGMENT_GLSL`): anything new that lights or marks a
+  wall or floor by area needs the same. A crossing commits just inside the
+  cell (`DOORWAY_COMMIT_DEPTH`), a shift of ~0. A panel that outgrows the
+  half-res cap is drawn for the PLAYER'S eye at the screen's own pixels,
+  scissored to its box (`screenTarget`, `view.showsScreen`): only its seam
+  material (main view) wears that; every other pass samples the panel's own
+  picture. From inside a cell each panel clips by its own plane alone
 - **In a doorway, the side the player came in by shows and leads back where
   they came from** (ruled 2026-12-27): `PortalManager._insideDoor` `{gate,
   crossed, side}`, `_occupantFaces` (which panels show), `stepBack` (asked by
