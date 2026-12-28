@@ -183,8 +183,9 @@ instead of "fixing" it.
   (-3 dBFS, unity below it, a fixed 6 ms look-ahead), so creatures summing
   past full scale don't clip — never add another limiter or compressor here
 - **Loudness by distance = `core/utils` `getDistanceVolume`** (1/distance from
-  a source as strong as its `audibleRange`, nothing at the range; ruled
-  2026-12-27). Overall level: `HEARING_FLOOR` (constants). Set each frame
+  a source as strong as its `audibleRange`, faint but clear at the range, heard
+  `HEARING_REACH` (2.5) times as far: the player beside a gate hears all that
+  acts on it; ruled 2026-12-27). Overall level: `HEARING_FLOOR` (constants). Set each frame
   BEFORE a creature may start a song
 - Don't create oscillators until needed (memory leak if not stopped)
 - **Audio is built ahead** (`core/AudioPrewarm`, from `PuzzleLoader.buildArea`):

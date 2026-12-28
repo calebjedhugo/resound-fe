@@ -378,6 +378,12 @@ automated playtesters can observe them.)
     for a better one. None on a chord gate, or an open one.
   - **Solved**: all green until the gate shuts. A face that is always open
     was never solved and never lights.
+  - **Shut for want of its key, a gate shows no red** and glows none (the
+    designer, 2026-12-27: "The gate says that it has a wrong note, but if I
+    deploy the orb that I'm holding, the gate will open"). The key put back
+    opens it whatever else sounds, so nothing there is in the way. Once every
+    note of its song is there and it is still shut (another voice sings the
+    key's note), what is wrong shows again.
   - Green INK and a glow, so it reads by brightness too. It confirms only what
     was brought to the gate; it never says which creature to fetch.
   - **A wrong note is written on the staff in red** (the designer, 2026-12-27:
@@ -394,7 +400,10 @@ automated playtesters can observe them.)
   get to full volume when I'm right next to it ... the same curve as real
   physics, meaning the creatures with less range need to be quieter"). To the
   player, a voice falls as 1/distance from a source as strong as its range is
-  long, and reaches nothing exactly at its range (`getDistanceVolume`). Doors
+  long, faint but clear at its range (`getDistanceVolume`). It is heard 2.5
+  times as far as it acts (`HEARING_REACH`; the same day, replacing silence at
+  the range: "if the creatures are in singing range of the gate, they should
+  *definitely* be audible"). Doors
   count as before: through one, the distance is the way round. Loudness only:
   what a gate hears, what moves a creature and the pole's reach are unchanged.
 - **A gate stays OPEN UNTIL ONE OF ITS KEYS IS TAKEN** (ruled 2026-12-24 —

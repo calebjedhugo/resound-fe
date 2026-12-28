@@ -158,6 +158,7 @@ class Gate extends Entity {
 
     // The songs of the keys taken from it since it last opened
     this._missing = [];
+    this._awaitsKey = false; // shut for want of one, and nothing else (_lightNotes)
     // Its field while open: who was in it at the last look, and when that
     // was (_watchField)
     this._fieldNow = new Set();
@@ -367,7 +368,9 @@ class Gate extends Entity {
     let isLit = null;
     let wrong = NO_NOTES;
     let beat = null;
+    let whole; // is every note of its song right?
     if (this.mode === 'chord') {
+      whole = [...this._chordSet].every((midi) => this._heardNow.has(midi));
       isLit = ({ midi }) => this._heardNow.has(midi);
       if (this._wrongPitches.size > 0) {
         wrong = [...this._wrongPitches.values()].map((pitch) => ({ pitch, beat: 0 }));
@@ -377,9 +380,14 @@ class Gate extends Entity {
       const view = this._follower.view(worldBeat(), (singer) => this._stillSings(singer, ear));
       isLit = ({ key }) => view.right.has(key);
       ({ wrong, beat } = view);
+      whole = this._follower.targets.every(({ key }) => view.right.has(key));
       // It knows nothing of what it hears: what it glows red for
       if (view.right.size === 0 && this._mismatchFlashUntil) wrong = this._flashedNotes;
     }
+    // Its key put back opens it, whatever else sounds (_reopenIfReturned): no
+    // note is in the way, so none is red, until its whole song is there
+    this._awaitsKey = this.shutByTake && !whole;
+    if (this._awaitsKey) wrong = NO_NOTES;
     if (this.isOpen) {
       isLit = () => true;
       wrong = NO_NOTES;
@@ -474,13 +482,13 @@ class Gate extends Entity {
     this._lastJudgedStartBeat = undefined;
   }
 
-  /** Solid again, whatever had faded, and red. */
+  /** Solid again, whatever had faded, and red (unless it only awaits a key). */
   _rejectWrongNote() {
     this._fade = 0;
     this._inProgressSinceMs = null;
     this._applyLook();
     if (this._follower) this._flashedNotes = this._follower.newest();
-    this._flashMismatch();
+    if (!this._awaitsKey) this._flashMismatch();
   }
 
   // --- Quiet: when a mismatch is not the player's mistake -------------------

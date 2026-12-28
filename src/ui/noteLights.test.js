@@ -341,6 +341,54 @@ describe('Wrong notes show in red', () => {
     expect(redOn(gate)).toEqual(['B4']);
   });
 
+  it('a gate shut for want of its key calls nothing wrong: the key put back opens it', async () => {
+    const [gate] = enter([CHORD]);
+    hold(gate, 'C4');
+    hold(gate, 'E4');
+    const key = hold(gate, 'G4');
+    await runBeats(4);
+    expect(gate.isOpen).toBe(true);
+    key.reachedFor = true;
+    gate.constructor.keyTaken(key);
+    key.hold();
+    await runBeats(1);
+    hold(gate, 'C#2'); // a stranger, come since
+    const reds = new Set();
+    for (let i = 0; i < 30; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await runBeats(0.1);
+      reds.add(`${redOn(gate)} ${gate._mismatchFlashUntil}`);
+    }
+    expect([...reds]).toEqual([' null']);
+    expect(greenOn(gate)).toEqual(['C4', 'E4']);
+    hold(gate, 'G4');
+    await runBeats(1);
+    expect(gate.isOpen).toBe(true);
+  });
+
+  it('shut for want of its key, with another voice on that note: what is wrong shows', async () => {
+    const [gate] = enter([CHORD]);
+    ['C4', 'E4'].forEach((pitch) => hold(gate, pitch));
+    const key = hold(gate, 'G4');
+    await runBeats(4);
+    key.reachedFor = true;
+    gate.constructor.keyTaken(key);
+    key.hold();
+    hold(gate, 'C#2');
+    ctx.addCreature({
+      position: beside(gate),
+      song: [
+        { pitch: 'G4', length: '1/1' },
+        { pitch: 'G4', length: '1/1' },
+      ],
+      interval: 8,
+      maxSpeed: 0,
+    });
+    await runBeats(6);
+    expect(gate.isOpen).toBe(false);
+    expect(redOn(gate)).toEqual(['C#2']);
+  });
+
   /** What a timed gate shows in red, and where, as `song` is sung to it once. */
   async function sungTo(target, song) {
     const [gate] = enter([{ song: target }]);

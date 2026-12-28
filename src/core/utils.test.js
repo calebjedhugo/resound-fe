@@ -1,20 +1,29 @@
+import { HEARING_REACH } from 'core/constants';
 import { getDistanceVolume } from 'core/utils';
 
 describe('How loud a voice is to the player', () => {
   const at = (distance, range) => getDistanceVolume(distance, range);
 
-  it('fades in from nothing at its range, with no step', () => {
-    expect(at(15, 15)).toBe(0);
-    expect(at(20, 15)).toBe(0);
-    expect(at(14.9, 15)).toBeGreaterThan(0);
-    expect(at(14.9, 15)).toBeLessThan(0.002);
+  it('fades in from nothing well past its range, with no step', () => {
+    const edge = 15 * HEARING_REACH;
+    expect(at(edge, 15)).toBe(0);
+    expect(at(edge + 5, 15)).toBe(0);
+    expect(at(edge - 0.1, 15)).toBeGreaterThan(0);
+    expect(at(edge - 0.1, 15)).toBeLessThan(0.002);
+  });
+
+  it('is clear at its range, and a few steps past it: where a gate may still hear it', () => {
+    for (const range of [8, 12, 16, 25]) {
+      expect(at(range, range)).toBeGreaterThan(0.05);
+      expect(at(range + 4, range)).toBeGreaterThan(0.03);
+    }
   });
 
   it('grows all the way in, the most by far close beside it', () => {
     const steps = [15, 12, 9, 6, 4, 3, 2].map((d) => at(d, 15));
     const gains = steps.slice(1).map((v, i) => v - steps[i]);
     expect(gains.every((g) => g > 0)).toBe(true);
-    expect(at(7.5, 15)).toBeLessThan(at(2, 15) / 5);
+    expect(at(7.5, 15)).toBeLessThan(at(2, 15) / 4);
   });
 
   it('a voice of less range is quieter at every distance', () => {
