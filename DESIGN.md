@@ -381,7 +381,8 @@ automated playtesters can observe them.)
   - **Shut for want of its key, a gate shows no red** and glows none (the
     designer, 2026-12-27: "The gate says that it has a wrong note, but if I
     deploy the orb that I'm holding, the gate will open"). The key put back
-    opens it whatever else sounds, so nothing there is in the way. Once every
+    opens it whatever else sounds, so nothing there is in the way, nor while
+    the key pours out of the pole, singing already. Once every
     note of its song is there and it is still shut (another voice sings the
     key's note), what is wrong shows again.
   - Green INK and a glow, so it reads by brightness too. It confirms only what

@@ -385,8 +385,9 @@ class Gate extends Entity {
       if (view.right.size === 0 && this._mismatchFlashUntil) wrong = this._flashedNotes;
     }
     // Its key put back opens it, whatever else sounds (_reopenIfReturned): no
-    // note is in the way, so none is red, until its whole song is there
-    this._awaitsKey = this.shutByTake && !whole;
+    // note is in the way, so none is red, until its whole song is there and
+    // no key is on its way out of the pole (it sings before it is let go)
+    this._awaitsKey = this.shutByTake && (!whole || this._keyComingBack());
     if (this._awaitsKey) wrong = NO_NOTES;
     if (this.isOpen) {
       isLit = () => true;
@@ -984,6 +985,14 @@ class Gate extends Entity {
       returned.push(back);
     }
     this.open({ returned });
+  }
+
+  /** Is a key taken from it pouring out of the pole, in its ear? */
+  _keyComingBack() {
+    for (const e of this._sourcesInEar(this._earScratch)) {
+      if (e.held && this._missing.includes(songKey(e))) return true;
+    }
+    return false;
   }
 
   /** Let out by the pole and singing, not a key it still has? */

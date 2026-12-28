@@ -361,8 +361,21 @@ describe('Wrong notes show in red', () => {
     }
     expect([...reds]).toEqual([' null']);
     expect(greenOn(gate)).toEqual(['C4', 'E4']);
-    hold(gate, 'G4');
-    await runBeats(1);
+
+    // Pouring out of the pole it sings already, and opens nothing yet
+    const back = hold(gate, 'G4');
+    back.held = true;
+    reds.clear();
+    for (let i = 0; i < 40; i += 1) {
+      if (i === 20) back.wake();
+      // eslint-disable-next-line no-await-in-loop
+      await runBeats(0.05);
+      const { _wrong: ink } = gate.notationDisplay;
+      const level = ink ? Math.max(0, ...ink.slots.map((slot) => (slot ? slot.level : 0))) : 0;
+      reds.add(`${level} ${gate._mismatchFlashUntil}`);
+      if (i === 19) expect([greenOn(gate).length, gate.isOpen]).toEqual([3, false]);
+    }
+    expect([...reds]).toEqual(['0 null']);
     expect(gate.isOpen).toBe(true);
   });
 
