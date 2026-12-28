@@ -185,7 +185,7 @@ describe('panelFootprint (what a door pass needs to draw)', () => {
   });
 
   it('a quad facing the eye needs as many texels as it spans pixels', () => {
-    const { texelsAcross, texelsUp, screenShare } = panelFootprint(
+    const { texelsAcross, texelsUp, screenShare, box } = panelFootprint(
       eye,
       LOOK_NORTH,
       quad(-1.5, 10),
@@ -195,6 +195,9 @@ describe('panelFootprint (what a door pass needs to draw)', () => {
     expect(texelsAcross).toBeCloseTo(pixels);
     expect(texelsUp).toBeCloseTo(pixels);
     expect(screenShare).toBeCloseTo((pixels * pixels) / (800 * 600));
+    expect(box.width).toBeCloseTo(pixels);
+    expect(box.x + box.width / 2).toBeCloseTo(400); // dead ahead
+    expect(box.height).toBeCloseTo(pixels);
   });
 
   it('an oblique quad is sized for its NEAR edge, where texels spread widest', () => {
@@ -211,6 +214,7 @@ describe('panelFootprint (what a door pass needs to draw)', () => {
       texelsAcross: 0,
       texelsUp: 0,
       screenShare: 0,
+      box: null,
     });
   });
 

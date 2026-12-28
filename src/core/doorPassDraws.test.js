@@ -159,6 +159,26 @@ function whollyClipped(renderer, object, geometry, material) {
   );
 }
 
+/** Is a mesh wholly past one side of the doorway a view's pass looks through? */
+function outsideDoorway(view, object, geometry) {
+  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+  const sphere = (object.boundingSphere || geometry.boundingSphere)
+    .clone()
+    .applyMatrix4(object.matrixWorld);
+  const apex = view._camera.position;
+  const rim = view._mappedRim.map((p) => new THREE.Vector3(p.x, p.y, p.z).sub(apex));
+  const middle = rim[0].clone().add(rim[2]);
+  const centre = sphere.center.sub(apex);
+  return rim.some((corner, i) => {
+    const side = corner
+      .clone()
+      .cross(rim[(i + 1) % 4])
+      .normalize();
+    if (side.dot(middle) < 0) side.negate();
+    return side.dot(centre) < -sphere.radius;
+  });
+}
+
 /**
  * The real renderer, recording every pass and the draws three makes in it.
  * `beforePass(scene)`, when set, runs before each pass.
@@ -176,6 +196,13 @@ function createRecordingRenderer() {
     if (recording.beforePass) recording.beforePass(scene);
     const { x, y, z } = camera.position;
     current = { from: [x, y, z].map((v) => v.toFixed(4)).join(','), draws: [] };
+    // A panel near the eye is drawn as the whole screen sees it (its
+    // `screenTarget`): what lies past the doorway's sides shows nowhere
+    const views = [...PortalManager._views.values()].flatMap((faces) => [
+      ...(faces?.values() || []),
+    ]);
+    const target = renderer.getRenderTarget();
+    current.near = target?.scissorTest ? views.find((v) => v._camera === camera) : null;
     passes.push(current);
     render(scene, camera);
     current = null;
@@ -184,7 +211,9 @@ function createRecordingRenderer() {
   renderer.renderBufferDirect = (camera, scene, geometry, material, object, group) => {
     current.draws.push({
       what: describe3(object, geometry, material, group),
-      clipped: whollyClipped(renderer, object, geometry, material),
+      clipped:
+        whollyClipped(renderer, object, geometry, material) ||
+        Boolean(current.near && outsideDoorway(current.near, object, geometry)),
     });
     draw(camera, scene, geometry, material, object, group);
   };

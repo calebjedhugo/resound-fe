@@ -289,7 +289,7 @@ export function panelFootprint(eye, pose, corners, screenWidth, screenHeight) {
       });
     }
   });
-  if (visible.length === 0) return { texelsAcross: 0, texelsUp: 0, screenShare: 0 };
+  if (visible.length === 0) return { texelsAcross: 0, texelsUp: 0, screenShare: 0, box: null };
   let left = Infinity;
   let right = -Infinity;
   let bottom = Infinity;
@@ -302,9 +302,17 @@ export function panelFootprint(eye, pose, corners, screenWidth, screenHeight) {
   }
   const halfW = screenWidth / 2;
   const halfH = screenHeight / 2;
-  const width = Math.max(0, Math.min(halfW, right) - Math.max(-halfW, left));
-  const height = Math.max(0, Math.min(halfH, top) - Math.max(-halfH, bottom));
-  return { texelsAcross, texelsUp, screenShare: (width * height) / (screenWidth * screenHeight) };
+  left = Math.max(-halfW, left);
+  bottom = Math.max(-halfH, bottom);
+  const width = Math.max(0, Math.min(halfW, right) - left);
+  const height = Math.max(0, Math.min(halfH, top) - bottom);
+  return {
+    texelsAcross,
+    texelsUp,
+    screenShare: (width * height) / (screenWidth * screenHeight),
+    // Where on screen: pixels from its bottom left corner
+    box: { x: left + halfW, y: bottom + halfH, width, height },
+  };
 }
 
 // --- Sightlines through doorways (the mirror sweep's cull) ---------------

@@ -445,20 +445,87 @@ export const LIGHT_GLSL = /* glsl */ `
   uniform vec4 uLightPos[${MAX_LIGHTS}];
   uniform vec3 uLightCol[${MAX_LIGHTS}];
   uniform int uLightCount;
+  vec3 lightFrom(vec4 at, vec3 colour, vec3 p, vec3 n) {
+    vec3 l = at.xyz - p;
+    float d2 = dot(l, l);
+    float reach2 = at.w * at.w;
+    if (d2 >= reach2) return vec3(0.0);
+    float f = 1.0 - d2 / reach2;
+    float facing = max(dot(n, l * inversesqrt(max(d2, 1e-4))), 0.0);
+    return colour * (f * f * (0.25 + 0.75 * facing));
+  }
   vec3 creatureLight(vec3 p, vec3 n) {
     vec3 sum = vec3(0.0);
     for (int i = 0; i < ${MAX_LIGHTS}; i++) {
       if (i >= uLightCount) break;
-      vec3 l = uLightPos[i].xyz - p;
-      float d2 = dot(l, l);
-      float reach2 = uLightPos[i].w * uLightPos[i].w;
-      if (d2 < reach2) {
-        float f = 1.0 - d2 / reach2;
-        float facing = max(dot(n, l * inversesqrt(max(d2, 1e-4))), 0.0);
-        sum += uLightCol[i] * (f * f * (0.25 + 0.75 * facing));
-      }
+      sum += lightFrom(uLightPos[i], uLightCol[i], p, n);
     }
     return sum * ${LIGHT_GAIN.toFixed(3)};
+  }
+`;
+
+// ---- A doorway's own cell ---------------------------------------------------
+
+// The two linked cells of a door are one place with two addresses, each drawn
+// by its own area: a crossing swaps one drawing for the other. So both draw
+// the SAME surfaces there: across the cell, from the side their own door face
+// looks out of to the far one, everything a surface owes to its area (the
+// creatures' light, a raised storey's shade, the stone's markings, the key
+// light) fades from this area's to the area beyond's (playtest, 2026-12-27:
+// "subtle changes in lighting when going from place to place").
+// AreaLight.joinDoors fills the uniforms. The vertex shader finds the door a
+// tile or a wall's face belongs to (one per triangle); all else skips it.
+export const MAX_DOORS = 12;
+const DOOR_VERTEX_GLSL = /* glsl */ `
+  uniform vec4 uDoorAt[${MAX_DOORS}]; // the cell's centre (x, floor y, z); how much of the light beyond comes in
+  uniform vec4 uDoorTo[${MAX_DOORS}]; // the partner's centre x, z; the pair's turn (cos, sin)
+  uniform vec4 uDoorOut[${MAX_DOORS}]; // this face's outward x, z (0: an even mix); the partner's floor y
+  uniform int uDoorCount;
+  varying vec4 vDoorAt;
+  varying vec4 vDoorTo;
+  varying vec4 vDoorOut; // w: which door, from 1; 0 = none
+  void findDoor(vec2 cell, float y) {
+    vDoorAt = vec4(0.0);
+    vDoorTo = vec4(0.0);
+    vDoorOut = vec4(0.0);
+    for (int i = 0; i < ${MAX_DOORS}; i++) {
+      if (i >= uDoorCount) break;
+      vec4 at = uDoorAt[i];
+      if (abs(at.x - cell.x) < 0.1 && abs(at.z - cell.y) < 0.1 && abs(at.y - y) < 0.1) {
+        vDoorAt = at;
+        vDoorTo = uDoorTo[i];
+        vDoorOut = vec4(uDoorOut[i].xyz, float(i) + 1.0);
+      }
+    }
+  }
+`;
+const DOOR_FRAGMENT_GLSL = /* glsl */ `
+  uniform vec4 uFarPos[${MAX_LIGHTS}]; // the light beyond, as it falls in this area
+  uniform vec4 uFarCol[${MAX_LIGHTS}]; // w: its door
+  uniform int uFarCount;
+  varying vec4 vDoorAt;
+  varying vec4 vDoorTo;
+  varying vec4 vDoorOut;
+  bool inDoorway() { return vDoorOut.w > 0.5; }
+  // How much of the area beyond a spot shows: 0 at this side, 1 at the far one
+  float beyondAt(vec3 p) {
+    return clamp(0.5 - dot(p.xz - vDoorAt.xz, vDoorOut.xy) / ${WORLD_SCALE.toFixed(3)}, 0.0, 1.0);
+  }
+  vec3 turnedBeyond(vec3 v) {
+    return vec3(v.x * vDoorTo.z + v.z * vDoorTo.w, v.y, v.z * vDoorTo.z - v.x * vDoorTo.w);
+  }
+  // The same spot as the area beyond has it
+  vec3 placeBeyond(vec3 p) {
+    return turnedBeyond(p - vDoorAt.xyz) + vec3(vDoorTo.x, vDoorOut.z, vDoorTo.y);
+  }
+  vec3 doorwayLight(vec3 p, vec3 n) {
+    if (!inDoorway()) return creatureLight(p, n);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < ${MAX_LIGHTS}; i++) {
+      if (i >= uFarCount) break;
+      if (abs(uFarCol[i].w - vDoorOut.w) < 0.5) sum += lightFrom(uFarPos[i], uFarCol[i].rgb, p, n);
+    }
+    return mix(creatureLight(p, n), sum * ${LIGHT_GAIN.toFixed(3)}, beyondAt(p) * vDoorAt.w);
   }
 `;
 
@@ -650,12 +717,30 @@ const creaturesOf = memoizeOnEntityList((entities) =>
  * The creature light one area's floor and walls add up: the uniforms they
  * share, refreshed once a frame from the area's creatures (Area.update).
  */
+function write4(array, i, x, y, z, w) {
+  /* eslint-disable no-param-reassign */
+  array[i * 4] = x;
+  array[i * 4 + 1] = y;
+  array[i * 4 + 2] = z;
+  array[i * 4 + 3] = w;
+  /* eslint-enable no-param-reassign */
+}
+
 export class AreaLight {
   constructor() {
     this.uniforms = {
       uLightPos: { value: new Float32Array(MAX_LIGHTS * 4) },
       uLightCol: { value: new Float32Array(MAX_LIGHTS * 3) },
       uLightCount: { value: 0 },
+      // Its doorways' cells, and the light from beyond that falls in them
+      // (joinDoors; DOOR_VERTEX_GLSL, DOOR_FRAGMENT_GLSL)
+      uDoorAt: { value: new Float32Array(MAX_DOORS * 4) },
+      uDoorTo: { value: new Float32Array(MAX_DOORS * 4) },
+      uDoorOut: { value: new Float32Array(MAX_DOORS * 4) },
+      uDoorCount: { value: 0 },
+      uFarPos: { value: new Float32Array(MAX_LIGHTS * 4) },
+      uFarCol: { value: new Float32Array(MAX_LIGHTS * 4) },
+      uFarCount: { value: 0 },
     };
     // Scratch for more than MAX_LIGHTS lit creatures: the brightest win
     this._strengths = new Float32Array(MAX_LIGHTS);
@@ -704,6 +789,59 @@ export class AreaLight {
     }
     this.uniforms.uLightCount.value = count;
   }
+
+  /**
+   * Match the cells of this area's doorways to their partners' (above). Asked
+   * every frame, once every area's own light is up to date; allocation-free.
+   * @param {object[]} doors - {gate, partner, light: the partner's area's,
+   *   cos, sin: the pair's turn, outX, outZ: the way `gate` faces, both 0
+   *   when the pair's facings don't tell its two sides apart}
+   */
+  joinDoors(doors) {
+    const { uDoorAt, uDoorTo, uDoorOut, uFarPos, uFarCol } = this.uniforms;
+    const count = Math.min(doors.length, MAX_DOORS);
+    let lights = 0;
+    for (let i = 0; i < count; i += 1) {
+      const { gate, partner, light, cos, sin, outX, outZ } = doors[i];
+      const a = gate.position;
+      const b = partner.position;
+      // A shut door lets no light through; one dissolving, some
+      const open = Math.max(
+        gate.isOpen ? 1 : gate._fade || 0,
+        partner.isOpen ? 1 : partner._fade || 0
+      );
+      write4(uDoorAt.value, i, a.x, a.y, a.z, open);
+      write4(uDoorTo.value, i, b.x, b.z, cos, sin);
+      write4(uDoorOut.value, i, outX, outZ, b.y, 0);
+      const pos = light.uniforms.uLightPos.value;
+      const col = light.uniforms.uLightCol.value;
+      for (let l = 0; open > 0 && l < light.count && lights < MAX_LIGHTS; l += 1) {
+        const x = pos[l * 4] - b.x;
+        const y = pos[l * 4 + 1] - b.y;
+        const z = pos[l * 4 + 2] - b.z;
+        const reach = pos[l * 4 + 3];
+        // Within reach of the cell (its floor and one storey of its sides)
+        const dx = Math.max(0, Math.abs(x) - WORLD_SCALE / 2);
+        const dz = Math.max(0, Math.abs(z) - WORLD_SCALE / 2);
+        const dy = Math.max(0, -y, y - WALL_HEIGHT);
+        if (dx * dx + dy * dy + dz * dz < reach * reach) {
+          // Back through the pair's turn, into this area
+          write4(
+            uFarPos.value,
+            lights,
+            a.x + x * cos - z * sin,
+            a.y + y,
+            a.z + z * cos + x * sin,
+            reach
+          );
+          write4(uFarCol.value, lights, col[l * 3], col[l * 3 + 1], col[l * 3 + 2], i + 1);
+          lights += 1;
+        }
+      }
+    }
+    this.uniforms.uDoorCount.value = count;
+    this.uniforms.uFarCount.value = lights;
+  }
 }
 
 // A light-less stand-in for surfaces built outside any area (tools, tests)
@@ -741,6 +879,7 @@ const WALL_VERTEX = /* glsl */ `
   #endif
   ${WALL_HIDE_GLSL}
   ${CUT_VERTEX_GLSL}
+  ${DOOR_VERTEX_GLSL}
 
   void main() {
     vGhost = 0.0;
@@ -756,6 +895,9 @@ const WALL_VERTEX = /* glsl */ `
     vNormalW = normal; // wall boxes are never rotated
     vUp = (position.y + ${(WALL_HEIGHT / 2).toFixed(3)}) / ${WALL_HEIGHT.toFixed(3)};
     vRim = 1.0;
+    vDoorAt = vec4(0.0);
+    vDoorTo = vec4(0.0);
+    vDoorOut = vec4(0.0);
     #ifdef USE_INSTANCING
       // Up the whole COLUMN of stacked walls, not each block: its foot
       // darkens and its rim sits only at the column's top (no bands)
@@ -767,6 +909,10 @@ const WALL_VERTEX = /* glsl */ `
       // A door pass's eye-side walls (PortalView.wallHide): collapsed, so
       // the instance draws nothing — as hiding its own mesh did
       vec2 centre = (model * vec4(0.0, 0.0, 0.0, 1.0)).xz;
+      // A doorway's jamb: the cell this face looks into
+      findDoor(centre + normal.xz * ${WORLD_SCALE.toFixed(3)}, instanceMatrix[3].y - ${(
+        WALL_HEIGHT / 2
+      ).toFixed(3)});
       // ...and the faces inside a run of walls (or under the Floor's top)
       float faceHidden = 1.0; // the bottom: never seen
       if (normal.x > 0.5) faceHidden = aSideHide.x;
@@ -824,6 +970,7 @@ const WALL_FRAGMENT = /* glsl */ `
   ${PALETTE_GLSL}
   ${KEY_GLSL}
   ${LIGHT_GLSL}
+  ${DOOR_FRAGMENT_GLSL}
   ${FINISH_GLSL}
   ${CUT_FRAGMENT_GLSL}
 
@@ -863,8 +1010,15 @@ const WALL_FRAGMENT = /* glsl */ `
       // Layered stone: faint strata, wandering a little along the wall
       float strata = vWorld.y * 4.2 + 0.18 * sin(vWorld.x * 0.7 + vWorld.z * 1.1);
       float layer = 0.94 + 0.06 * smoothstep(0.35, 0.5, abs(fract(strata) - 0.5));
-      col = mix(WALL_FOOT, WALL_FACE, smoothstep(0.0, 0.75, vUp)) * layer;
-      col *= 0.78 + 0.32 * max(dot(n, KEY_DIR), 0.0);
+      float key = 0.78 + 0.32 * max(dot(n, KEY_DIR), 0.0);
+      if (inDoorway()) {
+        float beyond = beyondAt(vWorld);
+        vec3 there = placeBeyond(vWorld);
+        strata = there.y * 4.2 + 0.18 * sin(there.x * 0.7 + there.z * 1.1);
+        layer = mix(layer, 0.94 + 0.06 * smoothstep(0.35, 0.5, abs(fract(strata) - 0.5)), beyond);
+        key = mix(key, 0.78 + 0.32 * max(dot(turnedBeyond(n), KEY_DIR), 0.0), beyond);
+      }
+      col = mix(WALL_FOOT, WALL_FACE, smoothstep(0.0, 0.75, vUp)) * layer * key;
       // Polished faces catch the horizon's glow at a glancing angle
       float glance = pow(1.0 - max(dot(n, v), 0.0), 4.0);
       col += (HORIZON + uStormCol) * glance * 0.1;
@@ -880,7 +1034,7 @@ const WALL_FRAGMENT = /* glsl */ `
     // A gate's opening strikes lightning across the world: the faces it
     // falls on from above most
     col += uStrike * (0.1 + 0.18 * vUp);
-    gl_FragColor = finish(col, creatureLight(vWorld, n));
+    gl_FragColor = finish(col, doorwayLight(vWorld, n));
     if (vGhost > 0.5) {
       gl_FragColor.rgb = mix(mix(gl_FragColor.rgb, GHOST_EDGE, 0.3), GHOST_EDGE, ghostEdge);
     }
@@ -926,12 +1080,14 @@ const FLOOR_VERTEX = /* glsl */ `
   #include <common>
   #include <clipping_planes_pars_vertex>
   ${CUT_VERTEX_GLSL}
+  ${DOOR_VERTEX_GLSL}
   void main() {
     vec4 world = modelMatrix * vec4(position, 1.0);
     vWorld = world.xyz;
     vNormalW = normal; // built in world space (Floor), never rotated
     vEdge = aEdge;
     vGhost = cutGhost(aCut.xy, aCut.z, aCut.w);
+    findDoor(aCut.xy * ${WORLD_SCALE.toFixed(3)}, aCut.z * ${ELEVATION_HEIGHT.toFixed(3)});
     vec4 mvPosition = viewMatrix * world;
     gl_Position = projectionMatrix * mvPosition;
     #include <clipping_planes_vertex>
@@ -952,8 +1108,15 @@ const FLOOR_FRAGMENT = /* glsl */ `
   ${PALETTE_GLSL}
   ${KEY_GLSL}
   ${LIGHT_GLSL}
+  ${DOOR_FRAGMENT_GLSL}
   ${FINISH_GLSL}
   ${CUT_FRAGMENT_GLSL}
+
+  // A floor's own colour at a spot: a raised storey a shade lighter, and
+  // slate mottling, very faint
+  vec3 floorStone(vec3 p) {
+    return (p.y > 0.05 ? FLOOR_RAISED : FLOOR) * (0.93 + 0.14 * texture2D(uCloud, p.xz * 0.04 + p.y * 0.13).r);
+  }
 
   void main() {
     #include <clipping_planes_fragment>
@@ -967,10 +1130,8 @@ const FLOOR_FRAGMENT = /* glsl */ `
       // A cliff edge: you can't walk on past this line
       col = CLIFF_EDGE * (1.0 + 0.3 * uFlash);
     } else if (n.y > 0.5) {
-      bool raised = vWorld.y > 0.05;
-      col = raised ? FLOOR_RAISED : FLOOR;
-      // Slate mottling, very faint
-      col *= 0.93 + 0.14 * texture2D(uCloud, vWorld.xz * 0.04 + vWorld.y * 0.13).r;
+      col = floorStone(vWorld);
+      if (inDoorway()) col = mix(col, floorStone(placeBeyond(vWorld)), beyondAt(vWorld));
       // Polished: the horizon's glow on the far floor (the storm's colour
       // in it while a gate is being solved, the opening's strike after)
       float glance = pow(1.0 - max(dot(n, v), 0.0), 5.0);
@@ -981,7 +1142,7 @@ const FLOOR_FRAGMENT = /* glsl */ `
     } else {
       col = SLAB_SIDE * (0.8 + 0.3 * max(dot(n, KEY_DIR), 0.0));
     }
-    gl_FragColor = finish(col, creatureLight(vWorld, n));
+    gl_FragColor = finish(col, doorwayLight(vWorld, n));
     if (vGhost > 0.5) {
       gl_FragColor.rgb = vEdge > 0.5 ? GHOST_EDGE : mix(gl_FragColor.rgb, GHOST_EDGE, 0.3);
     }

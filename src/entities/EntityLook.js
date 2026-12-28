@@ -381,6 +381,9 @@ const PANEL_INSET = DOORWAY_OFFSET - PANEL_EPSILON;
 // panel is the box's side), and its taps
 const SEAM_BLUR = 0.02;
 const SEAM_TAPS = 8;
+// ...but on a picture of the screen (uOnScreen) no further than this, a share
+// of the screen's longer side: only that much is drawn round a panel
+export const SEAM_SCREEN_REACH = 0.02;
 // How much of the waystone gate's gold tints its seam, at the outline
 const WAYSTONE_SEAM_GOLD = 0.7;
 
@@ -426,6 +429,14 @@ const SEAM_FRAGMENT = /* glsl */ `
   // The panel's own quad, or the player's screen (uOnScreen)
   vec2 at = uOnScreen.z > 0.5 ? gl_FragCoord.xy * uOnScreen.xy : vMapUv;
   vec3 texel = texture2D(map, at).rgb;
+  // The blur's reach over the picture: over the screen's, as far as it looks
+  // over the panel's own
+  vec2 blur = vec2(${SEAM_BLUR.toFixed(3)});
+  if (uOnScreen.z > 0.5) {
+    float perPixel = max(length(vec2(dFdx(vMapUv.x), dFdy(vMapUv.x))), 1e-5);
+    float limit = ${SEAM_SCREEN_REACH.toFixed(3)} / max(uOnScreen.x, 1e-5);
+    blur = uOnScreen.xy * min(blur.x / perPixel, limit);
+  }
   if (seam > 0.001) {
     // A small disc of taps, turned per pixel so its few samples never band
     float spin = 6.2832 * fract(52.9829 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584))));
@@ -433,7 +444,7 @@ const SEAM_FRAGMENT = /* glsl */ `
     for (int i = 0; i < ${SEAM_TAPS}; i++) {
       float k = float(i) + 0.5;
       float a = spin + k * 2.39996;
-      float r = ${SEAM_BLUR.toFixed(3)} * seam * sqrt(k / ${SEAM_TAPS.toFixed(1)});
+      vec2 r = blur * (seam * sqrt(k / ${SEAM_TAPS.toFixed(1)}));
       sum += texture2D(map, at + vec2(cos(a), sin(a)) * r).rgb;
     }
     texel = mix(sum / ${(SEAM_TAPS + 1).toFixed(1)}, uSeamTint, uSeamTintAmount * seam);

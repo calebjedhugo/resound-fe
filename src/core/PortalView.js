@@ -26,7 +26,7 @@ import { WORLD_SCALE } from 'core/constants';
 import { createSceneTarget, showStoredTexels, wearInMainView } from 'core/passContext';
 import { scenePieces, updateSceneMatrices } from 'core/sceneMatrices';
 import memoizeOnEntityList from 'core/entityListMemo';
-import { PANEL_RENDER_ORDER, createSeamMaterial } from 'entities/EntityLook';
+import { PANEL_RENDER_ORDER, SEAM_SCREEN_REACH, createSeamMaterial } from 'entities/EntityLook';
 import {
   FACING_VECTORS,
   DOORWAY_OFFSET,
@@ -399,6 +399,7 @@ class PortalView {
     // target samples BLACK, in the main view and in every other portal's
     // pass alike. setVisible records the wish; the first write grants it.
     this._written = false;
+    this.showsScreen = false; // (render: a picture of the screen, not of the panel)
     this._shown = false;
     // The two clip planes a pass binds (render), recycled pass to pass
     this._passPlanes = [this._clipPlane, this._clipPlane];
@@ -712,14 +713,15 @@ class PortalView {
    *   it needs: SUPERSAMPLE, more where a staff's lines are thin): an eye
    *   that only stands in for whoever will see the picture (a straight-on
    *   warm-up) asks for what they need
-   * @param {boolean} [options.onScreen] - draw `camera`'s whole screen as
-   *   seen through the doorway instead of the panel's own quad: for the
-   *   panel at the back of a player in the doorway. Half a step away it is
-   *   several screens wide, and a picture fitted to it was a blur of blocks.
-   *   Right for that camera's main view alone
+   * @param {?THREE.WebGLRenderTarget} [options.screenTarget] - draw what
+   *   `camera` (the player's) sees through the doorway into this, pixel for
+   *   pixel as on screen, instead of the panel's own quad into its own
+   *   targets: for a panel so near that a picture fitted to it, half the
+   *   screen's size at most, is soft (outgrows). `footprint` is needed with it
    */
   render(renderer, camera, options = {}) {
-    const { clipOverride = null, extraWallHide = null, onScreen = false } = options;
+    const { clipOverride = null, extraWallHide = null, screenTarget = null } = options;
+    const onScreen = screenTarget !== null;
     // The eye must be on the outward side of this face, and the doorway quad
     // inside the player's view: an off-screen panel keeps last frame's
     // texture, and passes run BEFORE the main render, so it re-renders the
@@ -731,16 +733,17 @@ class PortalView {
     if (!this.inView(camera)) return false;
     const eye = camera.position;
 
-    const writeTarget = this._fitTarget(
-      renderer,
-      options.footprint === undefined ? this.footprint(camera, renderer) : options.footprint,
-      options.supersample
-    );
+    const writeTarget =
+      screenTarget ||
+      this._fitTarget(
+        renderer,
+        options.footprint === undefined ? this.footprint(camera, renderer) : options.footprint,
+        options.supersample
+      );
 
     const mappedEye = onScreen ? this._map(eye) : this.renderEye(eye);
     if (onScreen) {
       this._lookAs(camera, mappedEye);
-      renderer.getDrawingBufferSize(scratchSize);
     } else {
       this._camera.near = PASS_NEAR;
       this._camera.position.set(mappedEye.x, mappedEye.y, mappedEye.z);
@@ -751,9 +754,7 @@ class PortalView {
         this._mappedTopLeft
       );
     }
-    const { onScreen: shownAs } = this._seamMaterial.userData.seam;
-    if (onScreen) shownAs.value.set(1 / scratchSize.x, 1 / scratchSize.y, 1);
-    else shownAs.value.z = 0;
+    if (onScreen) this._frameOnScreen(writeTarget, options.footprint);
 
     // Hide the partner gate's BOX for just this pass (this same door seen
     // from the other side — it would fill the whole view), and its STAFF:
@@ -844,6 +845,7 @@ class PortalView {
     updateSceneMatrices(this._scene); // once a frame, not once a pass
     const undrawable = this._hideUndrawable(mappedEye, this._passPlanes[0]);
     renderer.render(this._scene, this._camera);
+    this._camera.near = PASS_NEAR; // (a sight through this panel starts there)
     renderer.setRenderTarget(null);
     renderer.clippingPlanes = previousPlanes;
 
@@ -852,16 +854,59 @@ class PortalView {
     if (area) area.hideWalls(null, null);
     if (partnerMesh) partnerMesh.material.visible = partnerMaterialWasVisible;
 
+    // What the main view shows. A picture of the player's screen is its
+    // alone, and stands until the player's own pass draws the other kind
+    // (PortalManager clears showsScreen): meanwhile the mirror sweep and the
+    // rotor keep the panel's own picture for every other pass
+    if (onScreen) this.showsScreen = true;
+    if (onScreen || !this.showsScreen) {
+      this._seamMaterial.map = writeTarget.texture;
+      const { onScreen: shownAs } = this._seamMaterial.userData.seam;
+      if (onScreen) shownAs.value.set(1 / writeTarget.width, 1 / writeTarget.height, 1);
+      else shownAs.value.z = 0;
+    }
+    if (onScreen) return true;
+
     // Swap: the freshly written buffer becomes what the surface shows (in
     // the main view too); the other becomes next frame's write target.
     this.surface.material.map = writeTarget.texture;
-    this._seamMaterial.map = writeTarget.texture;
     this._writeIndex = 1 - this._writeIndex;
     if (!this._written) {
       this._written = true;
       this.surface.visible = this._shown; // safe to sample from now on
     }
     return true; // a pass actually ran (callers track face freshness)
+  }
+
+  /**
+   * Would the panel's own picture, at its biggest, be coarser than the
+   * screen where it stands now? (Then it is drawn at the screen's own pixels:
+   * render's `screenTarget`. The change comes where the two look the same.)
+   */
+  // eslint-disable-next-line class-methods-use-this
+  outgrows(footprint, renderer) {
+    renderer.getDrawingBufferSize(scratchSize);
+    return footprint.texelsAcross > scratchSize.x / 2 || footprint.texelsUp > scratchSize.y / 2;
+  }
+
+  /**
+   * Draw only the part of a screen picture the panel covers (`footprint`),
+   * and as far round it as the seam's blur reaches.
+   */
+  // eslint-disable-next-line class-methods-use-this
+  _frameOnScreen(target, footprint) {
+    const { box } = footprint;
+    const { width, height } = target;
+    const margin = Math.ceil(SEAM_SCREEN_REACH * Math.max(width, height)) + 1;
+    const x = Math.max(0, Math.floor(box.x) - margin);
+    const y = Math.max(0, Math.floor(box.y) - margin);
+    target.scissor.set(
+      x,
+      y,
+      Math.min(width, Math.ceil(box.x + box.width) + margin) - x,
+      Math.min(height, Math.ceil(box.y + box.height) + margin) - y
+    );
+    target.scissorTest = true; // eslint-disable-line no-param-reassign
   }
 
   /**

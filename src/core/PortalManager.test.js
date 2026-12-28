@@ -866,10 +866,13 @@ describe('PortalManager doorway strip (perimeter wall behind the arrival cell, 2
     expect(seen.length).toBeGreaterThan(0);
     const approachPasses = seen.filter((s) => s.isApproach);
     expect(approachPasses.length).toBeGreaterThan(0);
-    for (const pass of seen) {
-      expect(pass.behind).toBe(false); // the strip wall still hides
-    }
-    for (const pass of approachPasses) {
+    // From in the cell each panel leaves out what lies behind ITSELF: a side
+    // panel shows the strip wall, as it will stand there once they cross
+    // (every pass clips by one plane there: the approach's is the one that
+    // hides the strip wall)
+    const ahead = approachPasses.filter((pass) => !pass.behind);
+    expect(ahead.length).toBeGreaterThan(0);
+    for (const pass of ahead) {
       expect(pass.frame).toBe(true); // the arrival cell keeps its frame
       expect(pass.interior).toBe(true);
     }

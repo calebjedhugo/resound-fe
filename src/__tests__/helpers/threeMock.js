@@ -224,6 +224,12 @@ class WebGLRenderTarget {
     this.width = width;
     this.height = height;
     this.texture = { dispose() {} };
+    this.scissorTest = false;
+    this.scissor = {
+      set(x, y, z, w) {
+        Object.assign(this, { x, y, z, w });
+      },
+    };
   }
 
   setSize(width, height) {

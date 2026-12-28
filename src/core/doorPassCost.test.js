@@ -248,6 +248,33 @@ describe('A door pass draws at the size its panel shows on screen', () => {
     }
   });
 
+  it('too near for a half-res picture, it is drawn at the screen’s own pixels, where it covers it', async () => {
+    await openPortalA();
+    const renderer = createRecordingRenderer();
+    const eye = eyeAt(DOOR.x, 9 * WORLD_SCALE);
+    const onScreenAt = (z) => {
+      eye.position.z = z;
+      drawFrame(renderer, eye);
+      // (the side panels, edge-on this near, reach the screen's edges)
+      return renderer.passes.filter(
+        ({ frame, target }) =>
+          frame === renderer.frame &&
+          target.scissorTest &&
+          target.scissor.x > 0 &&
+          target.scissor.x + target.scissor.z < SCREEN.width
+      );
+    };
+    onScreenAt(9 * WORLD_SCALE);
+    const farther = SOUTH_PANEL_Z + (WORLD_SCALE * FOCAL) / (SCREEN.height / 2);
+
+    expect(onScreenAt(farther + 0.1)).toHaveLength(0); // the picture still has a texel a pixel
+    const [near] = onScreenAt(farther - 0.1);
+    expect([near.width, near.height]).toEqual([SCREEN.width, SCREEN.height]);
+    // About as many pixels as the panel covers, not the whole screen's
+    const { z: width, w: height } = near.target.scissor;
+    expect(width * height).toBeLessThan((SCREEN.width * SCREEN.height) / 2);
+  });
+
   it('a screen resized under a still eye refits the next pass to it', async () => {
     const door = await openPortalA();
     const renderer = createRecordingRenderer();

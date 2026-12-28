@@ -45,6 +45,7 @@ import WorldMemory from 'core/WorldMemory';
 import gameState from 'core/GameState';
 import CameraController from 'core/CameraController';
 import isSounding from 'core/sounding';
+import memoizeOnEntityList from 'core/entityListMemo';
 import {
   WORLD_SCALE,
   ELEVATION_HEIGHT,
@@ -180,6 +181,34 @@ export function doorTurn(gate, partner) {
   return (b - a + 4) % 4;
 }
 
+const linkedGatesOf = memoizeOnEntityList((entities) =>
+  entities.filter((e) => e.type === 'gate' && e.link && e.link.puzzleId)
+);
+
+/**
+ * A linked pair as AreaLight.joinDoors reads it. Its cell has a near and a
+ * far side only when each face's far side is where the other looks out
+ * (portalMapping): an unflagged pair sharing the editor's default facing maps
+ * by translation, and is mixed evenly instead.
+ */
+function doorCell(gate, partner, light) {
+  const turn = doorTurn(gate, partner);
+  const { theta } = turn
+    ? portalMapping(gate.position, gate.facing, partner.position, partner.facing)
+    : { theta: 0 };
+  const sided = turnedFacing(OPPOSITE_FACING[gate.facing], turn) === partner.facing;
+  const out = sided ? FACING_VECTORS[gate.facing] : { x: 0, z: 0 };
+  return {
+    gate,
+    partner,
+    light,
+    cos: Math.cos(theta),
+    sin: Math.sin(theta),
+    outX: out.x,
+    outZ: out.z,
+  };
+}
+
 /** The side of a cell (a facing) the offset (x, z) from its centre lies toward. */
 function sideOf({ x, z }) {
   if (Math.abs(x) > Math.abs(z)) return x > 0 ? 'east' : 'west';
@@ -263,6 +292,13 @@ class PortalManager {
     this._scenery = new Map();
     this._sceneryLoading = new Set();
     this._neighborsLoading = new Set();
+    this._doorCells = new WeakMap(); // gate -> its pair's (_joinDoorCells)
+    this._joinedDoors = []; // scratch
+    // Pictures of the player's screen for the panels near them, one a panel
+    // a frame (_nextScreenTarget)
+    this._screenTargets = [];
+    this._screenSize = new THREE.Vector2(); // scratch
+    this._screenTargetsUsed = 0;
     this._sceneryWait = 0; // updates until the next look for doors opened since
     this._doors = []; // one entry per linked gate PAIR with both areas loaded
     this._doorOf = new Map(); // gate -> its entry in _doors
@@ -390,6 +426,9 @@ class PortalManager {
     this._scenery.clear();
     this._sceneryLoading.clear();
     this._neighborsLoading.clear();
+    for (const target of this._screenTargets) target.dispose();
+    this._screenTargets.length = 0;
+    this._screenTargetsUsed = 0;
     // Voices still queued for its creatures went with them
     AudioPrewarm.reset();
     this._areas.clear();
@@ -518,11 +557,41 @@ class PortalManager {
       area.update(deltaTime);
     }
     for (const area of this._scenery.values()) area.updateScenery(deltaTime);
+    this._joinDoorCells();
     // A door that opened since may show what lies beyond the next one
     this._sceneryWait -= 1;
     if (this._sceneryWait <= 0) this._loadScenery();
     this._mirrorDoorPairs();
     this._updateTempoGradient(deltaTime);
+  }
+
+  /**
+   * Make the two drawings of every doorway's cell the same (each linked
+   * area has its own: AreaLight.joinDoors), so a crossing swaps nothing seen.
+   * What a pair needs is worked out once per pair of gates.
+   */
+  _joinDoorCells() {
+    for (const area of this._areas.values()) this._joinDoorCellsOf(area);
+    for (const area of this._scenery.values()) this._joinDoorCellsOf(area);
+  }
+
+  _joinDoorCellsOf(area) {
+    const joined = this._joinedDoors;
+    joined.length = 0;
+    const gates = linkedGatesOf(area.entities);
+    for (let i = 0; i < gates.length; i += 1) {
+      const gate = gates[i];
+      const { puzzleId, gateId } = gate.link;
+      const other = this._areas.get(puzzleId) || this._scenery.get(puzzleId);
+      let door = this._doorCells.get(gate);
+      if (other && (!door || door.light !== other.light)) {
+        const partner = linkedGatesOf(other.entities).find((g) => g.gateId === gateId);
+        door = partner ? doorCell(gate, partner, other.light) : null;
+        this._doorCells.set(gate, door);
+      }
+      if (other && door) joined.push(door);
+    }
+    area.light.joinDoors(joined);
   }
 
   /**
@@ -670,6 +739,7 @@ class PortalManager {
    */
   renderPortals(renderer, camera) {
     this._frameId += 1;
+    this._screenTargetsUsed = 0;
     for (const area of this._unwarmed) this._warmInIdleTime(area, renderer);
     this._unwarmed.length = 0;
     if (camera.quaternion && camera.fov) {
@@ -696,6 +766,20 @@ class PortalManager {
    */
   renderPortalsFor(renderer, eye) {
     this._renderDoorPasses(renderer, eye);
+  }
+
+  /** A target of the screen's own size no panel has used this frame. */
+  _nextScreenTarget(renderer) {
+    const size = renderer.getDrawingBufferSize(this._screenSize);
+    let target = this._screenTargets[this._screenTargetsUsed];
+    if (!target) {
+      target = createSceneTarget(size.x, size.y);
+      this._screenTargets.push(target);
+    } else if (target.width !== size.x || target.height !== size.y) {
+      target.setSize(size.x, size.y);
+    }
+    this._screenTargetsUsed += 1;
+    return target;
   }
 
   /** One eye's door passes: the faces it looks into, then its mirror sweep. */
@@ -911,16 +995,15 @@ class PortalManager {
     // (Found for the first face that renders.) Every face is materialized
     // before any renders (_renderDoors); fall back to per-panel clips if the
     // approach face somehow is not (defensive).
-    // From inside the cell, the panel behind a player who came through is the
-    // only one, and clips by its own plane alone (the approach it would share
-    // is the other way)
-    const atBack = Boolean(
-      this._insideDoor &&
-        this._insideDoor.gate === gate &&
-        this._insideDoor.crossed &&
-        this._occupantFaces(gate)
-    );
-    let approachView = atBack ? null : undefined;
+    // From INSIDE the cell each panel clips by its own plane alone: nothing
+    // stands between the eye and a panel there, and the shared plane cut off
+    // whatever a side panel shows further back than the doorway, sky and all
+    // (a black strip beside the player until they crossed, 2026-12-27)
+    const { x, z } = camera.position;
+    const inCell =
+      Math.abs(x - gate.position.x) < WORLD_SCALE / 2 &&
+      Math.abs(z - gate.position.z) < WORLD_SCALE / 2;
+    let approachView = inCell ? null : undefined;
     const due = this._duePasses;
     due.length = 0;
     for (const f of FACINGS) {
@@ -933,7 +1016,10 @@ class PortalManager {
       if (!view.shown || !view.inView(camera)) continue; // eslint-disable-line no-continue
       const footprint = view.footprint(camera, renderer);
       view._screenShare = footprint ? footprint.screenShare : 1;
-      if (this._restsThisFrame(view, footprint, camera, camera.position, renderer)) {
+      if (
+        !view.showsScreen &&
+        this._restsThisFrame(view, footprint, camera, camera.position, renderer)
+      ) {
         // On screen, showing this same eye's picture from a frame or two
         // ago: the eye owns it this frame all the same
         view._playerFresh = this._passId;
@@ -956,11 +1042,24 @@ class PortalManager {
       // pass, not just the approach panel's own.
       options.extraWallHide = approachView ? approachView.wallHide(camera) : null;
       options.footprint = footprint;
-      options.onScreen = Boolean(atBack && camera.quaternion && camera.fov);
-      // (A picture of the screen: a target as for a door that fills it)
-      if (options.onScreen) options.footprint = null;
+      // Near enough to look coarse: at the screen's own pixels, so nothing
+      // sharpens as the player steps through (2026-12-27)
+      const onScreen =
+        camera === this._playerCamera &&
+        view.written &&
+        Boolean(footprint && footprint.box) &&
+        footprint.screenShare > 0 &&
+        view.outgrows(footprint, renderer);
+      if (camera === this._playerCamera) view.showsScreen = false;
+      if (onScreen && view.neighborArea === gate.area) {
+        // A door into its own area can show itself: its picture copies the
+        // panel's own from the frame before (_wrote), so that one is kept up
+        options.screenTarget = null;
+        if (view.render(renderer, camera, options)) this._wrote(view, camera, camera.position);
+      }
+      options.screenTarget = onScreen ? this._nextScreenTarget(renderer) : null;
       if (view.render(renderer, camera, options)) {
-        this._wrote(view, camera, camera.position);
+        if (!onScreen) this._wrote(view, camera, camera.position);
         view._playerFresh = this._passId;
         this._panelDrawn = true;
       }
@@ -1364,7 +1463,10 @@ class PortalManager {
             // this sweep draws for the eye it was scheduled with
             let apex = view.drawnFrom;
             let share = view._screenShare;
-            if (view._playerFresh !== this._passId) {
+            if (
+              view._playerFresh !== this._passId ||
+              (view.showsScreen && view._freshFrame !== this._frameId)
+            ) {
               let entry = scheduled.get(view);
               if (!entry) {
                 const footprint = pose

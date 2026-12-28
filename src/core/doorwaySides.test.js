@@ -224,6 +224,48 @@ describe('The side of a doorway the player came in by', () => {
   });
 });
 
+describe('The two drawings of a doorway’s cell', () => {
+  it('take the same light: the creatures’ of both sides, each fading toward the other', async () => {
+    await standBefore();
+    await ctx.tick(32);
+    const near = gameState.activeArea;
+    const far = PortalManager.getArea('far');
+    const doorOf = (area) => {
+      const u = area.light.uniforms;
+      return {
+        at: [...u.uDoorAt.value.slice(0, 4)],
+        to: [...u.uDoorTo.value.slice(0, 4)],
+        out: [...u.uDoorOut.value.slice(0, 4)],
+      };
+    };
+    const a = doorOf(near);
+    const b = doorOf(far);
+    expect(near.light.uniforms.uDoorCount.value).toBe(1);
+    expect(a.at[3]).toBe(1); // open: light comes through
+    // Each is where the other leads, and one's near side is the other's far
+    expect(a.to.slice(0, 2)).toEqual([b.at[0], b.at[2]]);
+    expect(b.to.slice(0, 2)).toEqual([a.at[0], a.at[2]]);
+    expect(a.out[1]).toBeCloseTo(-b.out[1]);
+
+    // A lit creature beyond, a cell from the door, falls in this area's cell
+    // as far from the door as it stands from its own
+    far.light.uniforms.uLightPos.value.set([5 * WORLD_SCALE, 1, 5 * WORLD_SCALE - 3, 4.5]);
+    far.light.uniforms.uLightCol.value.set([1, 0.5, 0.25]);
+    far.light.uniforms.uLightCount.value = 1;
+    PortalManager._joinDoorCells();
+    const { uFarPos, uFarCol, uFarCount } = near.light.uniforms;
+    expect(uFarCount.value).toBe(1);
+    expect([...uFarPos.value.slice(0, 4)]).toEqual([5 * WORLD_SCALE, 1, 5 * WORLD_SCALE - 3, 4.5]);
+    expect([...uFarCol.value.slice(0, 4)]).toEqual([1, 0.5, 0.25, 1]);
+
+    // Shut, none does
+    gateOf(near, 'd').close();
+    gateOf(far, 'd').close();
+    PortalManager._joinDoorCells();
+    expect(uFarCount.value).toBe(0);
+  });
+});
+
 describe('A door that turns the player', () => {
   it('turns them back when they step back out of it', async () => {
     // In heading west by l, out of u heading east
