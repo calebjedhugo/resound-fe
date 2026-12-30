@@ -269,6 +269,10 @@ A link may also target a gate in the **same puzzle** (an in-level teleport
 door): the two gates form one door with the same rules. A gate can never
 link to **itself** (validation error).
 
+A wall in a cell beside one face (along the wall it is set in) also stands
+beside the other face when the game loads the level, unless something is
+there already or the two faces' walls run different ways.
+
 - **`id` (stable gate id):** unique within its puzzle, required for a gate to
   be linked to. The editor auto-assigns `gate-N` ids (renameable). Hand-authored
   files without gate ids get ids assigned on first editor save.

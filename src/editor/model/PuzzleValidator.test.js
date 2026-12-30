@@ -273,6 +273,19 @@ describe('PuzzleValidator', () => {
       expect(warnings.some((w) => /creature/i.test(w) && /range/i.test(w))).toBe(false);
     });
 
+    it('counts the walls between a creature and a gate, as the game does', () => {
+      model.setPlayerSpawn(5, 0, 5);
+      const song = [{ pitch: 'C4', length: '1/4' }];
+      model.addEntity('creature', 3, 0, 7, { song, interval: 8, audibleRange: 13 });
+      model.addEntity('gate', 7, 0, 7, { song });
+      const opensAlone = () =>
+        validatePuzzle(model).warnings.some((w) => w.includes('its exact song from where'));
+      expect(opensAlone()).toBe(true);
+
+      model.addEntity('wall', 5, 0, 7, {});
+      expect(opensAlone()).toBe(false);
+    });
+
     it('warns, softly, when a creature sings a gate its exact song from where it starts', () => {
       model.setPlayerSpawn(5, 0, 5);
       const song = [{ pitch: 'C4', length: '1/4' }];

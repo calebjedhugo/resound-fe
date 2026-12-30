@@ -215,12 +215,13 @@ describe('The page preloads exactly what the boot fetches', () => {
       if (!fs.existsSync(file)) return { ok: false, statusText: 'Not Found' };
       return { ok: true, json: async () => JSON.parse(fs.readFileSync(file, 'utf8')) };
     });
+    PuzzleLoader.clearCache();
     const requested = new URLSearchParams(search).get('puzzle');
     const requestedLoad = requested ? PuzzleLoader.load(requested) : null;
     if (requestedLoad) requestedLoad.catch(() => {});
     const puzzles = await PuzzleLoader.loadPuzzleList();
     const listed = puzzles.some(({ id }) => id === requested);
-    PuzzleLoader.clearCache(); // startPuzzle: a world entry re-reads the files
+    if (!listed) PuzzleLoader.clearCache(); // startPuzzle
     PortalManager.enterWorld(await (listed ? requestedLoad : PuzzleLoader.load(puzzles[0].id)));
     await jest.runAllTimersAsync();
     PortalManager.reset();

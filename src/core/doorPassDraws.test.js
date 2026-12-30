@@ -118,7 +118,7 @@ const NEXT = {
 
 function installFetchMock(next = NEXT) {
   global.fetch = jest.fn((url) => {
-    const data = url === '/puzzles/pass-draws-next.json' ? next : null;
+    const data = [WORLD, next].find(({ id }) => url === `/puzzles/${id}.json`);
     if (data) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve(structuredClone(data)) });
     }

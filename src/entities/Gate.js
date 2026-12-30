@@ -8,7 +8,7 @@ import gameState from 'core/GameState';
 import EventLog from 'core/EventLog';
 import WorldMemory from 'core/WorldMemory';
 import { creaturesOf, gatesOf, soundSourcesOf } from 'core/areaLists';
-import { getDistance } from 'core/utils';
+import { soundDistance } from 'core/soundPath';
 import { WORLD_SCALE, ELEVATION_HEIGHT, PLAYER_COLLISION_RADIUS } from 'core/constants';
 import { midiOf } from 'core/pitch';
 import isSounding, { rangeOf } from 'core/sounding';
@@ -700,10 +700,12 @@ class Gate extends Entity {
     return distance <= Math.min(sourceRange ?? this.audibleRange, this.earRange);
   }
 
-  /** From this face or its same-area partner, whichever is nearer. */
+  /** From this face or its same-area partner, whichever is nearer as sound goes. */
   _distanceTo(position, partner = this._sameAreaPartner()) {
-    const distance = getDistance(this.position, position);
-    return partner ? Math.min(distance, getDistance(partner.position, position)) : distance;
+    const distance = soundDistance(this.area, this.position, position);
+    return partner
+      ? Math.min(distance, soundDistance(partner.area, partner.position, position))
+      : distance;
   }
 
   /** Would it hear creature `e`, of its own area, standing at `position`? */
@@ -722,7 +724,8 @@ class Gate extends Entity {
       if (source.doorPosition === face.position) return false;
       if (source.entity && source.entity.area === partner.area) return false;
     }
-    const distance = source.extraDistance + getDistance(face.position, source.doorPosition);
+    const distance =
+      source.extraDistance + soundDistance(face.area, face.position, source.doorPosition);
     return distance <= Math.min(source.range ?? this.audibleRange, face.earRange);
   }
 

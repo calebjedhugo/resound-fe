@@ -65,7 +65,7 @@ import {
   viewPlanes,
   portalMapping,
 } from 'core/portalMath';
-import { getDistance } from 'core/utils';
+import { soundDistance } from 'core/soundPath';
 import { NO_CLIP_PLANES, createSceneTarget } from 'core/passContext';
 import { updateSceneMatrices } from 'core/sceneMatrices';
 import runInIdleSlices from 'core/idleSlices';
@@ -1791,7 +1791,10 @@ class PortalManager {
     let best = Infinity;
     this.heardThrough = null;
     const path = (near, far, leak) => {
-      const d = getDistance(player, near.position) + getDistance(position, far.position) + leak;
+      const d =
+        soundDistance(near.area, player, near.position, Infinity, 0) +
+        soundDistance(far.area, far.position, position) +
+        leak;
       if (d >= best) return;
       best = d;
       this.heardThrough = near;
@@ -1873,7 +1876,9 @@ class PortalManager {
         source.note = entity.currentNote;
         source.doorPosition = localGate.position;
         source.size = entity.size || DEFAULT_CREATURE_SIZE;
-        source.extraDistance = getDistance(entity.position, remoteGate.position) + leak;
+        source.extraDistance =
+          soundDistance(remoteArea, remoteGate.position, entity.position, entity.audibleRange) +
+          leak;
         source.range = entity.audibleRange;
         sources.push(source);
       }
@@ -1903,7 +1908,7 @@ class PortalManager {
       if (!side) continue;
       const ownDoor = listener !== null && (door.gateA === listener || door.gateB === listener);
       const extra =
-        getDistance(noteEvent.sourcePosition, side.remoteGate.position) +
+        soundDistance(sourceArea, side.remoteGate.position, noteEvent.sourcePosition) +
         (ownDoor ? 0 : this._doorLeak(door));
       if (!best || extra < best.extra) {
         best = { localGate: side.localGate, extra };

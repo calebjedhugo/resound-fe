@@ -116,6 +116,23 @@ describe('An area pruned and built again comes back as it was left', () => {
     expect(after.position.z).toBeCloseTo(pushedTo.z, 1);
   });
 
+  it('a creature whose floor is walled over by an edit stands on the nearest open floor', async () => {
+    const creature = gameState.entities.find((e) => e.type === 'creature');
+    creature.position.x = AT(6.4, 6).x;
+    await jumpTo('memory-room-b');
+    // The designer edits the level: a wall now stands on that cell
+    PuzzleLoader.clearCache();
+    ROOM_A.entities.push({ type: 'wall', position: { x: 6, y: 0, z: 6 } });
+    try {
+      await jumpTo('memory-room-a');
+    } finally {
+      ROOM_A.entities.pop();
+    }
+    const back = gameState.entities.find((e) => e.type === 'creature');
+    expect(back.position.x).toBeCloseTo(AT(7, 6).x);
+    expect(back.position.z).toBeCloseTo(AT(7, 6).z);
+  });
+
   it('a creature keeps singing on its beat across the prune (the world clock, not the rebuild)', async () => {
     // It sings C4 every 4 beats from beat 0. A creature built afresh at
     // beat 5.5 would start on beat 6: off its old beat by two

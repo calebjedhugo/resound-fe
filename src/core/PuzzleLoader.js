@@ -11,6 +11,7 @@ import AudioPrewarm from 'core/AudioPrewarm';
 import WorldMemory from 'core/WorldMemory';
 import ElevationGrid from 'core/ElevationGrid';
 import { tileCellsOf } from 'core/floorTiles';
+import sharedWalls, { linkedPuzzles } from 'core/sharedWalls';
 import runInIdleSlices from 'core/idleSlices';
 import { spawnEye, spawnYaw, START_PITCH } from 'core/playerView';
 import NotationDisplay from 'ui/NotationDisplay';
@@ -60,6 +61,9 @@ function engravableKey(key) {
   return 'C';
 }
 
+// How far (cells) a remembered creature may be from the floor it is moved to
+const STANDING_SEARCH = 8;
+
 const SINGERS = ['creature', 'gate', 'fountain'];
 
 /** Is it a creature, gate or fountain with no song at all? */
@@ -72,6 +76,31 @@ function isUnsung({ type, song, data }) {
   return !Array.isArray(written) || written.length === 0;
 }
 
+/**
+ * Where a remembered creature stands: where it stood, unless the level was
+ * edited since (a saved game, core/SaveGame) and that floor is gone or
+ * walled over; then the middle of the nearest open floor of its storey. A
+ * level nobody edited never moves one.
+ */
+function standingSpot(position, grid, walls) {
+  const storey = Math.round(position.y / ELEVATION_HEIGHT);
+  const open = (x, z) =>
+    grid.inBounds(x, z) &&
+    grid.getLevelsAt(x, z).includes(storey) &&
+    !walls.some((wall) => wall.x === x && wall.z === z && wall.y === storey);
+  const { x, z } = grid.worldToGrid(position.x, position.z);
+  if (open(x, z) || grid.getRamp(x, z)) return { ...position };
+  let nearest = null;
+  for (let i = x - STANDING_SEARCH; i <= x + STANDING_SEARCH; i++) {
+    for (let k = z - STANDING_SEARCH; k <= z + STANDING_SEARCH; k++) {
+      const far = Math.hypot(i * WORLD_SCALE - position.x, k * WORLD_SCALE - position.z);
+      if ((!nearest || far < nearest.far) && open(i, k)) nearest = { i, k, far };
+    }
+  }
+  if (!nearest) return { ...position };
+  return { ...position, x: nearest.i * WORLD_SCALE, z: nearest.k * WORLD_SCALE };
+}
+
 class PuzzleLoader {
   /**
    * Fetch and validate a puzzle file, once per world (see `fetched`). Each
@@ -79,7 +108,19 @@ class PuzzleLoader {
    * the same file never share data. A failed load is not remembered.
    * @returns {Promise<object>} validated puzzle JSON
    */
-  static load(puzzleId) {
+  static async load(puzzleId) {
+    const puzzle = await this._written(puzzleId);
+    // The walls its doors share with the puzzles they lead to (one that
+    // cannot be had shares none)
+    const ids = linkedPuzzles(puzzle);
+    const linked = await Promise.all(ids.map((id) => this._written(id).catch(() => null)));
+    const own = JSON.parse(JSON.stringify(puzzle));
+    own.entities.push(...sharedWalls(puzzle, (id) => linked[ids.indexOf(id)]));
+    return own;
+  }
+
+  /** A puzzle as its file has it, fetched once per world: read, never changed. */
+  static _written(puzzleId) {
     let pending = fetched.get(puzzleId);
     if (!pending) {
       pending = this._fetch(puzzleId);
@@ -88,7 +129,7 @@ class PuzzleLoader {
         if (fetched.get(puzzleId) === pending) fetched.delete(puzzleId);
       });
     }
-    return pending.then((data) => JSON.parse(JSON.stringify(data)));
+    return pending;
   }
 
   /** Forget every fetched puzzle file (a new world re-reads them). */
@@ -275,7 +316,10 @@ class PuzzleLoader {
             // where it stood, singing on its own phase, in its own voice
             if (!WorldMemory.isAbsorbed(puzzleData.id, index)) {
               entity = saved
-                ? new Creature({ ...saved.position }, { ...entityData.data, ...saved.spec })
+                ? new Creature(standingSpot(saved.position, elevationGrid, walls), {
+                    ...entityData.data,
+                    ...saved.spec,
+                  })
                 : new Creature(scaledPosition, entityData.data || {});
             }
             break;
@@ -339,7 +383,8 @@ class PuzzleLoader {
     // ...and every creature the pole let out here lives here again, where it
     // stood when the area was last pruned
     for (const { key, state } of WorldMemory.releasedIn(puzzleData.id)) {
-      const creature = new Creature({ ...state.position }, state.spec);
+      const spot = standingSpot(state.position, elevationGrid, walls);
+      const creature = new Creature(spot, state.spec);
       creature.restoreState(state);
       WorldMemory.tagReleased(creature, puzzleData.id, key);
       entityManager.add(creature);

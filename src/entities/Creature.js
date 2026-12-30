@@ -10,6 +10,7 @@ import memoizeOnEntityList from 'core/entityListMemo';
 import { reachScore } from 'core/poleReach';
 import { messiaenColourCached, midiOf, registerLuminosity } from 'core/messiaenColour';
 import { getDistance, getDistanceVolume } from 'core/utils';
+import { soundDistance } from 'core/soundPath';
 import panOf from 'core/panning';
 import { gatesOf } from 'core/areaLists';
 import { worldNow, worldTempo } from 'core/worldTime';
@@ -25,6 +26,7 @@ import {
   ELEVATION_HEIGHT,
   PUSH_MAX_STEP,
   RELEASE_LATE_GRACE_BEATS,
+  HEARING_MARGIN,
 } from 'core/constants';
 import { getFloorY, getEffectiveElevation } from 'core/ElevationMovement';
 import Entity from 'entities/Entity';
@@ -158,7 +160,7 @@ class Creature extends Entity {
     this._chord = [];
     this._hearInto = null;
     this._hearVisitor = (note, sourcePosition, sourceSize, extraDistance = 0) => {
-      if (extraDistance + getDistance(this.position, sourcePosition) > this.audibleRange) return;
+      if (extraDistance + this._soundFrom(sourcePosition) > this.audibleRange) return;
       this._hearInto.push(midiOf(note.pitch));
     };
     // ...and the forces' visitor, likewise bound once (calculateForces runs
@@ -435,7 +437,10 @@ class Creature extends Entity {
     // door is a shortcut: a creature far across the map is right there
     // through the open doorway.
     const inActiveArea = !this.area || this.area === gameState.activeArea;
-    const direct = inActiveArea ? getDistance(this.position, gameState.player.position) : Infinity;
+    const farthest = this.audibleRange + HEARING_MARGIN;
+    const direct = inActiveArea
+      ? soundDistance(this.area, gameState.player.position, this.position, farthest, 0)
+      : Infinity;
     const viaDoors =
       gameState.world?.effectiveDistanceToPlayer(this.area, this.position) ?? Infinity;
     const distance = Math.min(direct, viaDoors);
@@ -855,6 +860,11 @@ class Creature extends Entity {
     this.forEachSoundSource(this._forceVisitor);
   }
 
+  /** How far a sound at `position` in its area counts as coming to it. */
+  _soundFrom(position) {
+    return soundDistance(this.area, this.position, position, this.audibleRange);
+  }
+
   /**
    * Add the force one source puts on us (calculateForces' visitor, bound
    * once as this._forceVisitor). For a source in ANOTHER area,
@@ -864,7 +874,7 @@ class Creature extends Entity {
    */
   _addForceFromSource(sourceNote, sourcePosition, sourceSize, extraDistance = 0) {
     // Check if within audible range
-    const distance = extraDistance + getDistance(this.position, sourcePosition);
+    const distance = extraDistance + this._soundFrom(sourcePosition);
     if (distance > this.audibleRange) return;
 
     // Skip if too close (prevents numerical instability and represents physical contact)

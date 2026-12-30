@@ -167,8 +167,9 @@ async function startPuzzle(puzzleId, pendingLoad = null, { saved = null, keepSav
   const painted = afterNextPaint();
   try {
     // A world entry starts from the puzzle files as they are now (the editor
-    // may have saved some since the last world loaded them)
-    PuzzleLoader.clearCache();
+    // may have saved some since the last world loaded them); the boot's own
+    // load has only just read them
+    if (!pendingLoad) PuzzleLoader.clearCache();
     SaveGame.end();
     EventLog.reset();
     const [entryPuzzle, savedPuzzles] = await Promise.all([

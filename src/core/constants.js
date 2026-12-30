@@ -92,13 +92,18 @@ export const REPULSION_FORCE_STRENGTH = 15.0;
 // closed door is a designed puzzle element.
 export const CLOSED_DOOR_LEAK_DISTANCE = 6.0;
 
+// Sound through a wall counts as having come this many units farther for every
+// unit of wall on its way (core/soundPath): one wall, a cell thick, is two
+// cells of air
+export const WALL_DAMPING = 2;
+
 // How loud a voice is (core/utils getDistanceVolume): its gain at the edge of
 // its range by 1/distance alone. Raises or lowers every voice alike
 export const HEARING_FLOOR = 0.125;
-// The player hears a voice this many times farther than it acts (gates, other
-// creatures: its range), so whatever a voice acts on, the player beside it
-// hears that voice
-export const HEARING_REACH = 2.5;
+// The player hears a voice this many units farther than it acts (gates, other
+// creatures: its range), so whatever a voice acts on, the player a few steps
+// from it hears that voice; much past that it is not theirs to hear
+export const HEARING_MARGIN = 15;
 // ...and the distance (units, eye to creature) at which it is loudest: about
 // as near as the player's body gets
 export const VOICE_NEAR = 2;

@@ -13,7 +13,7 @@ the publish (time, entry, ids); then render.
 render: write the webroot's puzzles/ from the database alone: each <id>.json,
 manifest.json (the entry first: the game boots into it), and preload.js (the
 page's preload links: the level a page load enters, a listed ?puzzle= deep
-link's or else the first, and its linked neighbours), each with a level-9
+link's or else the first, its linked neighbours and theirs), each with a level-9
 .gz beside it for nginx's gzip_static (none when gzip wouldn't shrink it).
 Written so no page load 404s: the levels first, then manifest.json and
 preload.js, and only then are files of levels no longer published removed.
@@ -131,7 +131,7 @@ def preload_script(chains, entry):
     return (
         "// The puzzle JSON this page load's boot fetches after the manifest: the\n"
         "// level it enters (a listed ?puzzle=<id> deep link's, else the first) and\n"
-        "// that level's linked neighbors. Written by deploy/pi/publish.py at publish time\n"
+        "// that level's linked neighbors and theirs. Written by deploy/pi/publish.py at publish time\n"
         "(() => {\n"
         "  const chains = new Map(Object.entries(%s));\n"
         "  const requested = new URLSearchParams(window.location.search).get('puzzle');\n"
@@ -204,7 +204,18 @@ def render(db_path, webroot):
             for p in puzzles
         ]
     }
-    chains = {p['id']: [p['id']] + [t for t in linked_ids(p) if t in ids and t != p['id']] for p in puzzles}
+    # A level is loaded with its neighbors' files (the walls their doors share),
+    # and so is each neighbor: two doors deep in all
+    by_id = {p['id']: p for p in puzzles}
+
+    def chain_of(entered):
+        chain = [entered]
+        for _ in range(2):
+            chain += [t for i in list(chain) for t in linked_ids(by_id[i]) if t in by_id]
+            chain = list(dict.fromkeys(chain))
+        return chain
+
+    chains = {i: chain_of(i) for i in ids}
     write_with_gz(out, 'manifest.json', json.dumps(manifest, indent=2, ensure_ascii=False) + '\n')
     write_with_gz(out, 'preload.js', preload_script(chains, ids[0]))
 

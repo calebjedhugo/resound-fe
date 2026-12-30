@@ -6,7 +6,7 @@ import { evaluatePhrasesCached } from 'core/phraseMatching';
 import ProgressManager from 'core/ProgressManager';
 import { Fountain as FountainInstrument } from 'resound-sound';
 import { worldNow } from 'core/worldTime';
-import { getDistance } from 'core/utils';
+import { soundDistance } from 'core/soundPath';
 import NotationDisplay from 'ui/NotationDisplay';
 import Entity from 'entities/Entity';
 
@@ -104,7 +104,8 @@ class Fountain extends Entity {
     // arrives via the doorway: sourcePosition is the door on OUR side and
     // extraDistance is the source->partner-gate leg (+ closed-door leak).
     const distance =
-      (noteEvent.extraDistance || 0) + getDistance(this.position, noteEvent.sourcePosition);
+      (noteEvent.extraDistance || 0) +
+      soundDistance(this.area, this.position, noteEvent.sourcePosition);
     if (distance > (noteEvent.sourceRange ?? this.audibleRange)) return; // Too far, ignore
 
     // Capture the note

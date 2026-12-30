@@ -242,6 +242,14 @@ automated playtesters can observe them.)
   range. (Decided 2026-07-02; the editor validator uses the same semantics.
   The playback half — a tape carrying its creature's range — went with
   playback, 2026-11-23.)
+- **Walls dampen sound** (ruled 2026-12-29: "Wall should dampen that sound ...
+  dampen; not block"). Every unit of wall on the straight way between a voice
+  and an ear counts as `WALL_DAMPING` (2) units more of air: one wall is two
+  more cells. ONE rule (`core/soundPath` `soundDistance`) for all a voice
+  reaches: gates, fountains, other creatures, the player's ear, the editor's
+  warnings; through a door, for each side's part of the way. A strong voice
+  still comes through a wall, a weak one does not, and a voice fades smoothly
+  as a corner comes between.
 - **(SUPERSEDED 2026-11-23 — the player no longer plays.) Playback etiquette:** targets hear everything at once — notes interleaved
   during a playback corrupt the match. "Play while other sounds are quiet"
   is intended gameplay, not a bug.
@@ -416,9 +424,10 @@ automated playtesters can observe them.)
   get to full volume when I'm right next to it ... the same curve as real
   physics, meaning the creatures with less range need to be quieter"). To the
   player, a voice falls as 1/distance from a source as strong as its range is
-  long, faint but clear at its range (`getDistanceVolume`). It is heard 2.5
-  times as far as it acts (`HEARING_REACH`; the same day, replacing silence at
-  the range: "if the creatures are in singing range of the gate, they should
+  long, faint but clear at its range (`getDistanceVolume`). It is heard five
+  cells farther than it acts (`HEARING_MARGIN`; 2.5 times as far until
+  2026-12-29, when strong voices were heard far from anything they act on;
+  since 2026-12-27, replacing silence at the range: "if the creatures are in singing range of the gate, they should
   *definitely* be audible"). Doors
   count as before: through one, the distance is the way round. Loudness only:
   what a gate hears, what moves a creature and the pole's reach are unchanged.
@@ -1218,6 +1227,13 @@ rulings, in the designer's words where it matters:
   mechanism is true portal rendering (render the neighbor through the gate
   face), so gates keep **full placement freedom** — no edge-of-grid
   requirement, no connector corridors.
+- **The wall a door stands in is in both its places** (ruled 2026-12-29:
+  "Walls adjacent to gates exist in both places at once"). A wall beside one
+  face, along the wall it is set in, stands beside the other face too, seen
+  and solid there (`core/sharedWalls`, added as a puzzle loads; never where
+  something stands already, nor between faces set in walls that run different
+  ways). Before, such a wall showed through the door and was gone once round
+  it.
 - **The neighbor area is FULLY LIVE** once loaded: creatures move, sing, and
   are audible through the doorway. One world, one clock — so linked puzzles
   should share tempo/key. The editor **warns** on mismatch (doesn't block).

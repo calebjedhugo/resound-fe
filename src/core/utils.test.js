@@ -1,11 +1,11 @@
-import { HEARING_REACH } from 'core/constants';
+import { HEARING_MARGIN } from 'core/constants';
 import { getDistanceVolume } from 'core/utils';
 
 describe('How loud a voice is to the player', () => {
   const at = (distance, range) => getDistanceVolume(distance, range);
 
   it('fades in from nothing well past its range, with no step', () => {
-    const edge = 15 * HEARING_REACH;
+    const edge = 15 + HEARING_MARGIN;
     expect(at(edge, 15)).toBe(0);
     expect(at(edge + 5, 15)).toBe(0);
     expect(at(edge - 0.1, 15)).toBeGreaterThan(0);
@@ -14,8 +14,8 @@ describe('How loud a voice is to the player', () => {
 
   it('is clear at its range, and a few steps past it: where a gate may still hear it', () => {
     for (const range of [8, 12, 16, 25]) {
-      expect(at(range, range)).toBeGreaterThan(0.05);
-      expect(at(range + 4, range)).toBeGreaterThan(0.03);
+      expect(at(range, range)).toBeGreaterThan(0.045);
+      expect(at(range + 4, range)).toBeGreaterThan(0.025);
     }
   });
 

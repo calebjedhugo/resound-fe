@@ -6,6 +6,7 @@
  */
 import { WORLD_SCALE, ELEVATION_HEIGHT } from 'core/constants';
 import SongMatcher from 'core/SongMatcher';
+import { soundDistance } from 'core/soundPath';
 import { rampHighCell } from 'core/rampGeometry';
 import { GATE_FACINGS, isValidGateId } from 'editor/util/gateIds';
 import { parsePitch, soundingKey } from 'core/pitch';
@@ -51,13 +52,18 @@ function songPitches(song) {
   return pitches;
 }
 
-/** World units between two entities where they start. */
-function distanceBetween(a, b) {
-  return Math.hypot(
-    (a.x - b.x) * WORLD_SCALE,
-    (a.y - b.y) * ELEVATION_HEIGHT,
-    (a.z - b.z) * WORLD_SCALE
-  );
+const placed = ({ type, x, y, z }) => ({
+  type,
+  position: { x: x * WORLD_SCALE, y: (y || 0) * ELEVATION_HEIGHT, z: z * WORLD_SCALE },
+});
+
+/**
+ * How far apart two entities sound where they start, as the game hears it
+ * (core/soundPath: walls between them dampen).
+ * @param {{entities: object[]}} area - the level's walls, placed
+ */
+function distanceBetween(area, a, b) {
+  return soundDistance(area, placed(a).position, placed(b).position);
 }
 
 /**
@@ -239,6 +245,7 @@ export function validatePuzzle(model) {
   const walls = entities.filter((e) => e.type === 'wall');
   const ramps = entities.filter((e) => e.type === 'ramp');
   const gatesAndFountains = [...gates, ...fountains];
+  const area = { entities: walls.map(placed) };
 
   // 1. Nothing to solve. (Fountains are parked — the levels are a chain of
   // gates and doors — so a level without a fountain is normal; one with
@@ -269,7 +276,7 @@ export function validatePuzzle(model) {
     const wanted = songPitches(target.data?.song);
     return creatures.some(
       (creature) =>
-        distanceBetween(creature, target) <= (creature.data?.audibleRange ?? 0) &&
+        distanceBetween(area, creature, target) <= (creature.data?.audibleRange ?? 0) &&
         [...songPitches(creature.data?.song).keys()].some((key) => !wanted.has(key))
     );
   };
@@ -287,7 +294,7 @@ export function validatePuzzle(model) {
       const targetEmpty =
         !targetSong || (Array.isArray(targetSong) ? targetSong.length === 0 : !targetSong.voices);
       if (!targetEmpty) {
-        const distance = distanceBetween(creature, target);
+        const distance = distanceBetween(area, creature, target);
         const range = creature.data?.audibleRange ?? 0;
         let selfSolves = false;
         try {
