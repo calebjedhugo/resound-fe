@@ -2,10 +2,10 @@
 // This allows grid coordinates (0-64) to map to comfortable world space (0-192)
 export const WORLD_SCALE = 3;
 
-// Absorb range as a fraction of a creature's audible range: the pole reaches
-// a creature within this share of how far it carries (the old recording
-// range, ruled 2026-11-23 — R absorbs where it used to record)
-export const ABSORB_RANGE_PERCENTAGE = 0.5;
+// How near a creature must be for the pole to take it (world units, eye to
+// body): the same for every creature, however far it carries (ruled
+// 2026-12-29; it was half the creature's audible range)
+export const ABSORB_RANGE = 7.5;
 
 // How many creatures the player can carry, a slot each (core/Tape)
 export const TAPE_SLOT_CAP = 16;

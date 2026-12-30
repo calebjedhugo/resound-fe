@@ -37,6 +37,7 @@ class Area {
    */
   constructor(puzzleData = null) {
     this.puzzle = puzzleData;
+    this.unsung = []; // the types of its entities that have no song yet (PuzzleLoader)
     this.id = puzzleData ? puzzleData.id : null;
     // Kept in sync by this.entityManager, its ONLY writer: per-frame memos
     // trust its version counter (core/entityListMemo)

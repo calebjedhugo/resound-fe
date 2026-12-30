@@ -1,18 +1,18 @@
 import * as THREE from 'three';
-import { ABSORB_RANGE_PERCENTAGE } from 'core/constants';
+import { ABSORB_RANGE } from 'core/constants';
 
 /**
  * RangeIndicator
  *
- * Two nested translucent spheres around the selected creature that make its
+ * Two translucent spheres around the selected creature that make its
  * reach legible in the editor, each with a ring at the creature's height
  * (the boundary reads at a glance from the overhead camera, over the dark
  * game look too):
  *   - audible range (outer, blue, fainter) = the creature's audibleRange:
  *     how far its song carries (gates hear it, other creatures feel it)
- *   - absorb reach  (inner, pale, denser)  = audibleRange ×
- *     ABSORB_RANGE_PERCENTAGE: how near the player must stand for the pole
- *     to take it (R / Square). In game the pole ALSO needs the creature in
+ *   - absorb reach  (pale, denser) = ABSORB_RANGE, the same for every
+ *     creature: how near the player must stand for the pole to take it
+ *     (R / Square). In game the pole ALSO needs the creature in
  *     front (40°) and in sight (core/poleReach); the sphere shows distance.
  *
  * Audibility uses true 3D distance in-game (see core/utils.getDistance), so a
@@ -22,7 +22,7 @@ import { ABSORB_RANGE_PERCENTAGE } from 'core/constants';
  * audibleRange is a vestigial fallback (the emitter's range rules audibility).
  */
 
-// Outer = audible (fainter, larger); inner = absorb reach (denser, half radius)
+// Audible (fainter); absorb reach (denser)
 const AUDIBLE_COLOR = 0x66bbff;
 const AUDIBLE_OPACITY = 0.06;
 const ABSORB_COLOR = 0xe6ecff;
@@ -57,7 +57,7 @@ export default class RangeIndicator {
     this._group = new THREE.Group();
     this._group.position.set(center.x, center.y, center.z);
     this._group.add(this._sphere(range, AUDIBLE_COLOR, AUDIBLE_OPACITY));
-    this._group.add(this._sphere(range * ABSORB_RANGE_PERCENTAGE, ABSORB_COLOR, ABSORB_OPACITY));
+    this._group.add(this._sphere(ABSORB_RANGE, ABSORB_COLOR, ABSORB_OPACITY));
     this._scene.add(this._group);
     this._range = range;
   }

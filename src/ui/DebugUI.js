@@ -65,8 +65,8 @@ class DebugUI {
       creatures.forEach((c) => {
         const d = getDistance(gameState.player.position, c.position);
         const flag = c.isAbsorbable ? '[IN ABSORB RANGE]' : '';
-        html += `${this.formatSong(c.song)} (${Math.round(d)}m, range ${c.audibleRange}, absorb ≤ ${
-          c.absorbRange
+        html += `${this.formatSong(c.song)} (${Math.round(d)}m, range ${
+          c.audibleRange
         }) ${flag}<br/>`;
       });
       html += '<br/>';

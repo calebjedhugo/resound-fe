@@ -9,7 +9,8 @@ const MAX_IN_FRAME_MS = 50;
  * at the tempo the world was entered at. Everything that judges a
  * performance reads it (core/worldTime), so one sung on the pulse is the
  * same performance whatever the pulse does meanwhile (PortalManager's
- * tempo). Until the pulse first moves it IS the wall clock.
+ * tempo). Until the pulse first moves, or the game is first paused, it IS
+ * the wall clock.
  */
 class WorldClock extends MusicalClock {
   constructor(tempo) {
@@ -26,13 +27,21 @@ class WorldClock extends MusicalClock {
   }
 
   setTempo(tempo) {
-    if (!this._pulseMoved && tempo !== this.entryTempo) {
-      // World time takes over here, continuous with the wall clock
-      this._pulseMoved = true;
-      this._updatedAtMs = Date.now();
-      this._epochMs = this._updatedAtMs - (this.getCurrentBeat() * 60000) / this.entryTempo;
-    }
+    if (tempo !== this.entryTempo) this._leaveWallClock();
     super.setTempo(tempo);
+  }
+
+  /** The game is paused: world time stands still with the beat from here on. */
+  pause() {
+    this._leaveWallClock();
+  }
+
+  /** World time takes over, continuous with the wall clock. */
+  _leaveWallClock() {
+    if (this._pulseMoved) return;
+    this._pulseMoved = true;
+    this._updatedAtMs = Date.now();
+    this._epochMs = this._updatedAtMs - (this.getCurrentBeat() * 60000) / this.entryTempo;
   }
 
   /** @returns {number} now, in world time (ms) */

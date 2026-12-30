@@ -215,6 +215,44 @@ describe('A world saved and entered again', () => {
     expect(singing('G4').position.x).toBeCloseTo(x);
     expect(singing('E4').position.x).toBeCloseTo(6 * WORLD_SCALE);
   });
+
+  it('starts the player at the spawn when the floor they stood on is gone, or walled over', async () => {
+    const tiles = (x1, x2) => [{ elevation: 0, x1, z1: 0, x2, z2: 9 }];
+    rooms[0].tiles = tiles(0, 9);
+    await enter('save-a');
+    gameState.player.position = { ...AT(5, 5), y: gameState.player.position.y };
+    SaveGame.tick(1);
+    SaveGame.save();
+
+    rooms[0].entities.push({ type: 'wall', position: { x: 5, y: 0, z: 5 } });
+    await shutDownAndComeBack('save-a');
+    expect(gameState.player.position).toMatchObject({ x: WORLD_SCALE, z: WORLD_SCALE });
+
+    // The whole level built again elsewhere
+    SaveGame.begin(rooms[0]);
+    gameState.player.position = { ...AT(4, 4), y: gameState.player.position.y };
+    rooms[0].tiles = tiles(40, 49);
+    rooms[0].playerStart = { x: 41, y: 0, z: 1 };
+    await shutDownAndComeBack('save-a');
+    expect(gameState.player.position).toMatchObject({ x: 41 * WORLD_SCALE, z: WORLD_SCALE });
+  });
+
+  it('loads a level whose creature, gate or fountain has no song yet', async () => {
+    const warned = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    rooms[0].entities.push(
+      creature(2, 2, []),
+      { ...gate('blank', 8, 8), song: [] },
+      { type: 'fountain', position: { x: 2, y: 0, z: 8 } }
+    );
+    await enter('save-a');
+
+    expect(gameState.activeArea.unsung).toEqual(['creature', 'gate', 'fountain']);
+    expect(ctx.getCreatures()).toHaveLength(2);
+    await ctx.tick(16);
+    expect(gateOf('blank').isOpen).toBe(false);
+    expect(warned).toHaveBeenCalledTimes(3);
+    warned.mockRestore();
+  });
 });
 
 describe('Saves', () => {

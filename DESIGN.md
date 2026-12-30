@@ -24,7 +24,8 @@ automated playtesters can observe them.)
   red-miss rules below, each marked). The controls and UI are the old ones,
   reused:
   - **R / Square absorbs** a creature the pole reaches — the old recording
-    rule (active area, real distance ≤ `audibleRange × 0.5`, never through a
+    rule (active area, real distance ≤ 7.5 units, `ABSORB_RANGE`, the same
+    for every creature: ruled 2026-12-29, it was half its range; never through a
     door — since 2026-11-28 never through ANY gate) AND, since the rulings
     below, only one IN FRONT of the player and IN SIGHT; of those, the best centred, then the nearest — into a new slot at
     the end of the strip, the cursor on it. Refused with the grey slot
@@ -381,10 +382,21 @@ automated playtesters can observe them.)
   - **Shut for want of its key, a gate shows no red** and glows none (the
     designer, 2026-12-27: "The gate says that it has a wrong note, but if I
     deploy the orb that I'm holding, the gate will open"). The key put back
-    opens it whatever else sounds, so nothing there is in the way, nor while
+    opens it whatever else already sounded there, so none of that is in the
+    way, nor while
     the pole takes the key or lets it out (it sings through both). Once every
     note of its song is there and it is still shut (another voice sings the
     key's note), what is wrong shows again.
+  - **But a wrong voice the player brings after it shut keeps it shut**
+    (2026-12-29, from his reports: a low D let out at a gate showed nothing,
+    and a gate opened with a wrong voice beside it). One let out or pushed into
+    its ear SINCE the shut shows red and holds the gate until it is taken
+    away. One that was there before is excused, so nothing the player cannot
+    undo ever locks them out (`Gate._jamPitches`, `_shutBeat`,
+    `Creature.handledBeat`).
+  - **Timed and untimed voices are in each other's way**: a wrong drone in the
+    ear keeps a timed gate shut throughout, and a timed voice resting on a
+    wrong note still keeps a chord gate shut.
   - **Who sings a wrong note is left to the ear** (ruled 2026-12-27): its
     creature shows nothing, even one far off or behind a wall that only just
     reaches the gate.
@@ -410,6 +422,11 @@ automated playtesters can observe them.)
   *definitely* be audible"). Doors
   count as before: through one, the distance is the way round. Loudness only:
   what a gate hears, what moves a creature and the pole's reach are unchanged.
+- **Voices stand left and right** (2026-12-29, `core/panning`): each creature is
+  heard from where it is as the player faces; through a door, from the door.
+  Fountains stay in the middle.
+- **A pause stops the songs** (2026-12-29): they go on from the same place, and
+  no gate hears a gap or a wrong note for it (`PortalManager.pauseWorld`).
 - **A gate stays OPEN UNTIL ONE OF ITS KEYS IS TAKEN** (ruled 2026-12-24 —
   the designer: "A creature can never come through a door it is being used to
   open"; "Yes, all gates". It replaces "open while its song loops", 2026-11-25,

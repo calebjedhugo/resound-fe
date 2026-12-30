@@ -13,7 +13,7 @@ import gameState from 'core/GameState';
 import PortalManager from 'core/PortalManager';
 import { CLIP_PLANE_COUNT } from 'core/passContext';
 import CollisionDetector from 'core/CollisionDetector';
-import { WORLD_SCALE, CLOSED_DOOR_LEAK_DISTANCE } from 'core/constants';
+import { ABSORB_RANGE, WORLD_SCALE, CLOSED_DOOR_LEAK_DISTANCE } from 'core/constants';
 import { getDistance } from 'core/utils';
 import portalB from '../__tests__/fixtures/puzzles/portal-b.json';
 import portalLiveB from '../__tests__/fixtures/puzzles/portal-live-b.json';
@@ -1105,7 +1105,7 @@ describe('PortalManager live neighbor (stage 3)', () => {
     const total =
       getDistance(gameState.player.position, gate.position) +
       getDistance(creature.position, partnerGate.position);
-    expect(total).toBeLessThan(creature.absorbRange);
+    expect(total).toBeLessThan(ABSORB_RANGE);
     expect(ctx.getCreaturesInRange()).not.toContain(creature);
   });
 

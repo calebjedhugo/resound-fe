@@ -192,12 +192,14 @@ const WorldMemory = {
    * closed, that key missing (Gate.keyTaken).
    * @param {string} face - "<puzzleId>:<gateId>"
    * @param {string} song - the taken creature's (Gate songKey)
+   * @param {number} beat - when
    */
-  closeGate(face, song) {
+  closeGate(face, song, beat) {
     for (const [puzzleId, here] of states) {
       for (const state of here.values()) {
         if (state.gateId && `${puzzleId}:${state.gateId}` === face) {
           state.isOpen = false;
+          if (!state.missing || state.missing.length === 0) state.shutBeat = beat;
           state.missing = [...(state.missing || []), song];
         }
       }

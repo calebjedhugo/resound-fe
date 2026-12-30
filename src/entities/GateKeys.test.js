@@ -84,6 +84,43 @@ async function takeAt(creature, dx = 0, dz = 1) {
   await press(() => AbsorbManager.absorb());
 }
 
+describe('A wrong voice between its notes is no hole', () => {
+  afterEach(() => {
+    PortalManager.reset();
+    delete global.fetch;
+  });
+
+  it('a timed voice resting on a wrong note keeps a chord gate shut', async () => {
+    const [gate] = enter([
+      chord('g', 5, 3, ['C3', 'G3']),
+      drone('G3', 6, 5),
+      { ...drone('C3', 4, 5) },
+      drone('D4', 7, 4, { drone: false, interval: 8, song: [{ pitch: 'D4', length: '1/4' }] }),
+    ]);
+    await runMs(9000);
+    expect(gate.isOpen).toBe(false);
+    await takeAt(voice('D4'));
+    await runMs(2500);
+    expect(gate.isOpen).toBe(true);
+  });
+
+  it('a wrong drone keeps a timed gate shut between its bars', async () => {
+    const song = [
+      { pitch: 'C4', length: '1/4' },
+      { pitch: 'E4', length: '1/4' },
+    ];
+    const singer = drone('C4', 4, 5, { drone: false, interval: 4, phase: 1, song });
+    const timed = { type: 'gate', id: 'g', position: { x: 5, y: 0, z: 3 }, facing: 'south', song };
+    let [gate] = enter([timed, singer]);
+    await runMs(5000);
+    expect(gate.isOpen).toBe(true);
+
+    [gate] = enter([timed, singer, drone('D3', 7, 4)]);
+    await runMs(9000);
+    expect(gate.isOpen).toBe(false);
+  });
+});
+
 describe('Taking a key closes its gate', () => {
   afterEach(() => {
     PortalManager.reset();
@@ -124,6 +161,42 @@ describe('Taking a key closes its gate', () => {
     // and it is a key again
     await takeAt(voice('C3'));
     expect(gate.isOpen).toBe(false);
+  });
+
+  it('a wrong voice the player lets out in its ear since keeps it shut, red, until it is taken', async () => {
+    const [gate] = enter([
+      chord('g', 5, 3, ['C3', 'G3']),
+      drone('C3', 4, 5),
+      drone('G3', 6, 5),
+      drone('D4', 1, 13, { audibleRange: 9 }),
+    ]);
+    const shown = jest.spyOn(gate.notationDisplay, 'showHeard');
+    const reds = () => shown.mock.calls[shown.mock.calls.length - 1][1].map((n) => n.pitch);
+    await runMs(1500);
+    expect(gate.isOpen).toBe(true);
+    await takeAt(voice('D4'), 0, -1);
+    await runMs(1500);
+    await takeAt(voice('C3'));
+    await runMs(1500);
+    expect(gate.isOpen).toBe(false);
+    expect(reds()).toEqual([]);
+
+    // the wrong voice, then the key
+    gameState.player.activeSlot = 0;
+    standBy({ x: 5 * WORLD_SCALE, z: 5 * WORLD_SCALE }, 0, 1);
+    await press(() => AbsorbManager.release());
+    await runMs(1500);
+    expect(reds()).toEqual(['D4']);
+    standBy({ x: 3 * WORLD_SCALE, z: 5 * WORLD_SCALE }, 0, 1);
+    await press(() => AbsorbManager.release());
+    await runMs(2500);
+    expect(gate.isOpen).toBe(false);
+    expect(reds()).toEqual(['D4']);
+
+    // taken out of the way, nothing keeps it shut
+    await takeAt(voice('D4'));
+    await runMs(2500);
+    expect(gate.isOpen).toBe(true);
   });
 
   it('two keys taken: both must come back', async () => {

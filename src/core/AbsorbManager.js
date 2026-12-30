@@ -3,7 +3,7 @@
  * playback; DESIGN.md "The inventory holds CREATURES").
  *
  *  - R ABSORBS: the nearest absorbable creature (active area, within its
- *    absorbRange — the old recording rule) goes into a new slot at the end
+ *    ABSORB_RANGE, the same for all) goes into a new slot at the end
  *    of the strip (core/Tape.add). Nothing in reach, or a full strip: the grey
  *    slot flash, nothing happens.
  *  - Space RELEASES the cursor slot's creature RELEASE_DISTANCE ahead along
@@ -57,6 +57,7 @@ import {
 import { getDistance } from 'core/utils';
 import { messiaenColourCached, midiOf } from 'core/messiaenColour';
 import {
+  ABSORB_RANGE,
   CREATURE_HOVER_HEIGHT,
   DEFAULT_CREATURE_SIZE,
   ELEVATION_HEIGHT,
@@ -418,11 +419,11 @@ class AbsorbManager {
     for (const creature of area.entityManager.getByType('creature')) {
       if (creature.held || creature.silenced || creature.ambient) continue; // eslint-disable-line no-continue
       const distance = getDistance(creature.position, eye);
-      if (distance > creature.absorbRange) continue; // eslint-disable-line no-continue
+      if (distance > ABSORB_RANGE) continue; // eslint-disable-line no-continue
       const off = offCentre(creature, yaw);
       if (off === Infinity) continue; // eslint-disable-line no-continue
       poleReaches(area, eye, bodyCentreOf(creature, this._centre), probe);
-      const score = off / REACH_HALF_ANGLE + distance / Math.max(creature.absorbRange, 1e-6);
+      const score = off / REACH_HALF_ANGLE + distance / ABSORB_RANGE;
       if (probe.gate && score < best) {
         best = score;
         Object.assign(out, probe);

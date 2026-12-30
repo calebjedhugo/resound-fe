@@ -482,7 +482,7 @@ class PortalManager {
     // (_wakeChangedEars); a saved one's gates wake into its middle
     this._earAreas = new Set(saved ? [] : [area.id]);
     this._setActiveArea(area);
-    if (saved) this._placeSavedPlayer(saved);
+    if (saved) this._placeSavedPlayer(saved, area);
     else PuzzleLoader.placePlayerAtStart(puzzleData, gameState);
     this._afterActiveChange();
     if (saved && saved.player.insideDoor) {
@@ -496,9 +496,13 @@ class PortalManager {
     return area;
   }
 
-  /** The player as a saved world left them (core/SaveGame). */
+  /**
+   * The player as a saved world left them (core/SaveGame). In a level edited
+   * since, the floor they stood on may be gone, or walled over: they start at
+   * the spawn, with all they carry.
+   */
   // eslint-disable-next-line class-methods-use-this
-  _placeSavedPlayer({ player, activeWaystone }) {
+  _placeSavedPlayer({ player, activeWaystone }, area) {
     // (saves from before 2026-12-27 may hold empty slots: they are dropped)
     const carried = player.inventory.filter(Boolean);
     const before = player.inventory.slice(0, player.activeSlot).filter(Boolean).length;
@@ -510,6 +514,17 @@ class PortalManager {
       inventory: carried.map((held, i) => ({ ...held, id: `saved_${i}` })),
     });
     gameState.activeWaystone = activeWaystone;
+    const { elevationGrid: grid } = area;
+    const cell = grid.worldToGrid(player.position.x, player.position.z);
+    const walledOver = area.entityManager.getByType('wall').some(({ position }) => {
+      const wall = grid.worldToGrid(position.x, position.z);
+      const storey = Math.round(position.y / ELEVATION_HEIGHT);
+      return wall.x === cell.x && wall.z === cell.z && storey === Math.round(player.elevation);
+    });
+    if (walledOver || !grid.inBounds(cell.x, cell.z)) {
+      PuzzleLoader.placePlayerAtStart(area.puzzle, gameState);
+      return;
+    }
     // The same view, whatever the mouse adds to it now
     gameState.camera.viewCenter = [...player.view];
     const shown = CameraController.getView(gameState);
@@ -1740,6 +1755,24 @@ class PortalManager {
     return open;
   }
 
+  /**
+   * The game is paused: the clock stands (main.js no longer updates it), and
+   * every creature's song stops with it, to go on from there.
+   */
+  pauseWorld() {
+    if (gameState.musicalClock) gameState.musicalClock.pause();
+    for (const creature of this._creatures()) creature.pauseSong();
+  }
+
+  resumeWorld() {
+    for (const creature of this._creatures()) creature.resumeSong();
+  }
+
+  /** Every loaded area's creatures. */
+  _creatures() {
+    return [...this._areas.values()].flatMap((area) => area.entityManager.getByType('creature'));
+  }
+
   // --- Doorway sound model (stage 3) -------------------------------------
 
   /**
@@ -1749,33 +1782,31 @@ class PortalManager {
    * NEIGHBOR areas and doors joining two spots of the player's OWN area
    * (in-level teleport doors are sound shortcuts — a creature far across
    * the map is right there through the doorway).
+   * `heardThrough` is then the face, near the player, that path comes out of
+   * (null when none does): where the sound is heard FROM.
    * @returns {number} Infinity when no door connects
    */
   effectiveDistanceToPlayer(area, position) {
     const player = gameState.player.position;
     let best = Infinity;
+    this.heardThrough = null;
+    const path = (near, far, leak) => {
+      const d = getDistance(player, near.position) + getDistance(position, far.position) + leak;
+      if (d >= best) return;
+      best = d;
+      this.heardThrough = near;
+    };
     for (const door of this._doors) {
       const leak = this._doorLeak(door);
       if (door.areaA === area && door.areaB === area && area === this._activeArea) {
         // Same-area door: either gate can be the near end
-        best = Math.min(
-          best,
-          getDistance(player, door.gateA.position) +
-            getDistance(position, door.gateB.position) +
-            leak,
-          getDistance(player, door.gateB.position) +
-            getDistance(position, door.gateA.position) +
-            leak
-        );
+        path(door.gateA, door.gateB, leak);
+        path(door.gateB, door.gateA, leak);
         continue; // eslint-disable-line no-continue
       }
       const side = this._doorSides(door, area, this._activeArea);
       if (!side) continue; // eslint-disable-line no-continue
-      const d =
-        getDistance(player, side.remoteGate.position) +
-        getDistance(position, side.localGate.position) +
-        leak;
-      if (d < best) best = d;
+      path(side.remoteGate, side.localGate, leak);
     }
     return best;
   }

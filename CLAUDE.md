@@ -226,6 +226,7 @@ instead of "fixing" it.
 
 ### Musical Timing
 - **NEVER use `Date.now()` or `performance.now()` for music** - always use MusicalClock
+- A pause stops every song and world time (`PortalManager.pauseWorld`); they go on from the same place
 - **No grid in matching** (2026-11-24): heard notes are grouped into onsets
   by arrival (`CHORD_SPREAD_BEATS` 0.13: a chord's members come from
   different creatures, frames apart) and compared with each other — each
@@ -323,6 +324,9 @@ instead of "fixing" it.
   - **An open gate judges nothing**: no flash, no lockout. Never on the
     player: a gate shut round them lets them out by its own room's side
     (`CollisionDetector.shutGateBlocks`), never through
+  - **A wrong voice let out or pushed into its ear SINCE it shut**
+    (`Creature.handledBeat` > `_shutBeat`) shows red and keeps it shut until
+    taken away; one there before is excused (never a soft-lock)
   - **Its field** = its ear: a free creature drifting or pushed INTO it is
     HUSHED at the edge (`Creature.hush`: silent, still, a dim pebble) until
     the pole takes it; one let out inside sings on
@@ -700,7 +704,7 @@ instead of "fixing" it.
 ### The pole & the tape (ruled 2026-11-23; recording and playback RETIRED)
 - **R absorbs, Space releases** (`core/AbsorbManager`, DESIGN.md "The
   inventory holds CREATURES"). R takes, of the creatures with
-  `isAbsorbable` (active area, real distance ≤ `audibleRange × 0.5`, IN
+  `isAbsorbable` (active area, real distance ≤ `ABSORB_RANGE`, IN
   FRONT — body within `REACH_HALF_ANGLE` 40° of the effective camera yaw —
   and the POLE'S LINE clear: `core/poleReach` `poleReaches` — the eye's
   sightline with EVERY gate a stop; `gameState.absorb.inRange`),

@@ -60,6 +60,18 @@ function engravableKey(key) {
   return 'C';
 }
 
+const SINGERS = ['creature', 'gate', 'fountain'];
+
+/** Is it a creature, gate or fountain with no song at all? */
+function isUnsung({ type, song, data }) {
+  if (!SINGERS.includes(type)) return false;
+  const written = type === 'creature' ? data && data.song : song;
+  if (written && !Array.isArray(written) && Array.isArray(written.voices)) {
+    return !written.voices.some((voice) => voice && voice.notes && voice.notes.length > 0);
+  }
+  return !Array.isArray(written) || written.length === 0;
+}
+
 class PuzzleLoader {
   /**
    * Fetch and validate a puzzle file, once per world (see `fetched`). Each
@@ -246,9 +258,19 @@ class PuzzleLoader {
       // What it had become when this area was last pruned (core/WorldMemory)
       const saved = WorldMemory.stateOf(puzzleData.id, index);
 
+      // Placed in the editor, and not given a song yet: a level goes on
+      // without the creature, and nothing opens the gate (or the fountain)
+      const unsung = isUnsung(entityData);
+      if (unsung) {
+        const { x, z } = entityData.position;
+        console.warn(`${puzzleData.id}: the ${entityData.type} at (${x}, ${z}) has no song`);
+        area.unsung.push(entityData.type);
+      }
+
       try {
         switch (entityData.type) {
           case 'creature':
+            if (unsung) break;
             // One the pole has taken stays taken; one remembered is built
             // where it stood, singing on its own phase, in its own voice
             if (!WorldMemory.isAbsorbed(puzzleData.id, index)) {
@@ -259,7 +281,7 @@ class PuzzleLoader {
             break;
           case 'gate':
             entity = new Gate(scaledPosition, {
-              song: entityData.song,
+              song: unsung ? [{ length: '1/1' }] : entityData.song,
               timeSignature: puzzleData.timeSignature,
               keySignature: puzzleData.keySignature,
               // Portal identity: stable id, doorway facing, and (optionally)
@@ -282,7 +304,7 @@ class PuzzleLoader {
             break;
           case 'fountain':
             entity = new Fountain(scaledPosition, {
-              song: entityData.song,
+              song: unsung ? [{ length: '1/1' }] : entityData.song,
               timeSignature: puzzleData.timeSignature,
               keySignature: puzzleData.keySignature,
             });

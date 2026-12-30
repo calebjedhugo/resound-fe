@@ -4,7 +4,7 @@
  * ever" for absorbing; DESIGN.md "The inventory holds CREATURES").
  *
  * A creature is in the pole's reach when ALL of:
- *  - it is in the player's area within its absorbRange (Creature.update);
+ *  - it is in the player's area within ABSORB_RANGE (Creature.update);
  *  - it is IN FRONT of the player: some part of its body lies within
  *    REACH_HALF_ANGLE of the effective camera heading, horizontally
  *    (CameraController.getView — mouse offset included, the heading a
@@ -28,6 +28,7 @@ import gameState from 'core/GameState';
 import CameraController from 'core/CameraController';
 import memoizeOnEntityList from 'core/entityListMemo';
 import {
+  ABSORB_RANGE,
   CREATURE_HOVER_HEIGHT,
   ELEVATION_HEIGHT,
   FACING_STEP,
@@ -364,7 +365,7 @@ export function offCentre(creature, yaw = CameraController.getView(gameState)[0]
  * How well the pole reaches `creature` from the player now: Infinity when it
  * can't (behind the cone, or the pole can't get to it: poleReaches), else a
  * score — lower is better: how far off-centre its body is (as a share of the
- * cone's half-angle) plus how far away (as a share of its absorbRange). The
+ * cone's half-angle) plus how far away (as a share of ABSORB_RANGE). The
  * caller has already checked the area and the range (Creature.update).
  * @param {Creature} creature
  * @param {number} distance - its real distance from the player
@@ -378,5 +379,5 @@ export function reachScore(creature, distance, yaw = CameraController.getView(ga
   if (!poleReaches(area, gameState.player.position, bodyCentreOf(creature, scratchCentre))) {
     return Infinity;
   }
-  return off / REACH_HALF_ANGLE + distance / Math.max(creature.absorbRange, 1e-6);
+  return off / REACH_HALF_ANGLE + distance / ABSORB_RANGE;
 }

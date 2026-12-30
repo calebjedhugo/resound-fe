@@ -178,7 +178,7 @@ async function startPuzzle(puzzleId, pendingLoad = null, { saved = null, keepSav
     ]);
     const puzzleData = saved ? savedPuzzles.get(saved.areaId) : entryPuzzle;
     AbsorbManager.reset(); // fresh world: the pole in hand
-    PortalManager.enterWorld(puzzleData, saved, savedPuzzles);
+    const { unsung } = PortalManager.enterWorld(puzzleData, saved, savedPuzzles);
     DeployManager.reset(); // fresh world: no phantom, no deployed gate
     calmStorm(); // ...and a calm sky: nothing of the last world's storm
     stateMachine.setState('PLAYING');
@@ -191,6 +191,10 @@ async function startPuzzle(puzzleId, pendingLoad = null, { saved = null, keepSav
     releaseMarker.hideAll();
     if (keepSaves) SaveGame.begin(entryPuzzle);
     startGate.show(); // the world exists: a key/click may wake it now
+    if (unsung.length > 0) {
+      const what = [...new Set(unsung)].join(' and ');
+      showToast(`This level has a ${what} with no song yet`, { duration: 6000 });
+    }
   } catch (error) {
     console.error('Failed to load puzzle:', error);
     if (saved) {

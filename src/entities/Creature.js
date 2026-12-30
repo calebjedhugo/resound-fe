@@ -10,10 +10,11 @@ import memoizeOnEntityList from 'core/entityListMemo';
 import { reachScore } from 'core/poleReach';
 import { messiaenColourCached, midiOf, registerLuminosity } from 'core/messiaenColour';
 import { getDistance, getDistanceVolume } from 'core/utils';
+import panOf from 'core/panning';
 import { gatesOf } from 'core/areaLists';
 import { worldNow, worldTempo } from 'core/worldTime';
 import {
-  ABSORB_RANGE_PERCENTAGE,
+  ABSORB_RANGE,
   DEFAULT_CREATURE_MAX_SPEED,
   DEFAULT_CREATURE_SIZE,
   CREATURE_DECELERATION,
@@ -111,7 +112,6 @@ class Creature extends Entity {
     // grid: its first note's length (any later and its notes would bunch)
     this._snapLimitBeats = firstElementBeats(this.song);
     this.audibleRange = data.audibleRange || 15; // World units
-    this.absorbRange = this.audibleRange * ABSORB_RANGE_PERCENTAGE;
 
     // Physical properties
     this.size = data.size || DEFAULT_CREATURE_SIZE; // Radius in world units
@@ -134,6 +134,15 @@ class Creature extends Entity {
     this._pushAt = { x: 0, y: 0, z: 0 };
     this._pushing = false;
     this._movedFrom = { x: 0, y: 0, z: 0, elevation: 0 }; // (_rememberPlace)
+
+    // When the player last put it somewhere: let it out of the pole or pushed
+    // it (a wrong voice that came after a gate shut: Gate._jamsReopening)
+    this.handledBeat = null;
+
+    // A pause under way (pauseSong), and its song being taken up again
+    this._songPaused = false;
+    this._rejoining = false;
+    this._songStartBeat = 0;
 
     // Track current note being sung (for harmony analysis)
     this.currentNote = null;
@@ -167,21 +176,27 @@ class Creature extends Entity {
       // Once the pole has it, nothing more of its song reaches anyone
       if (this.silenced) return;
       // Hushed, nor does a straggler of the song it was stopped in
-      if (this.hushed) return;
+      if (this.hushed || this._songPaused) return;
       // A drone's held line is sound only (_updateDrone reports it)
       if (this.drone) return;
 
       // Stamped in world time, which every gate judges in (core/worldTime)
       const clock = gameState.musicalClock;
+      let pastBeats = 0;
       if (clock && Number.isFinite(noteEvent.timestamp)) {
         const pastMs = Math.max(0, Date.now() - noteEvent.timestamp);
+        pastBeats = clock.msToBeats(pastMs);
         noteEvent.timestamp = worldNow() - (pastMs * clock.tempo) / worldTempo();
       }
       // Track current note for harmony analysis
       this.currentNote = noteEvent;
 
       // The look lights up (and flares) on every onset
-      this.noteOn(noteEvent);
+      this.noteOn(noteEvent, pastBeats);
+
+      // A note a pause broke off, going on (resumeSong): every listener has
+      // heard it already
+      if (this._rejoining) return;
 
       // An ambient voice's notes reach no listener
       if (this.ambient) return;
@@ -214,6 +229,7 @@ class Creature extends Entity {
     // once, the rest of that song snapped back onto the grid (as every
     // song is: update)
     if (typeof data.firstSingBeat === 'number') {
+      this.handledBeat = currentBeat;
       this.nextSingBeat = data.firstSingBeat;
       this._releaseSingBeat = data.firstSingBeat; // (wake)
     }
@@ -227,7 +243,7 @@ class Creature extends Entity {
       this._droneLineStarted = false;
     }
 
-    // Can the pole reach it from the player? (active area, absorbRange, in
+    // Can the pole reach it from the player? (active area, ABSORB_RANGE, in
     // front, in sight: core/poleReach) — and how well (lower is better)
     this.isAbsorbable = false;
     this.reachScore = Infinity;
@@ -318,7 +334,8 @@ class Creature extends Entity {
   isSounding() {
     if (this.hushed) return false;
     if (this.drone) return !this.silenced && Boolean(this.dronePitch);
-    if (!this.currentNote || !this.instrument.playbackState.isPlaying) return false;
+    if (!this.currentNote) return false;
+    if (!this.instrument.playbackState.isPlaying && !this._songPaused) return false;
     if (!gameState.musicalClock) return true;
     const beat = gameState.musicalClock.getCurrentBeat();
     const notes = this.soundingNotes;
@@ -422,12 +439,16 @@ class Creature extends Entity {
     const viaDoors =
       gameState.world?.effectiveDistanceToPlayer(this.area, this.position) ?? Infinity;
     const distance = Math.min(direct, viaDoors);
+    // ...and from that way: the doorway's, when it comes through one
+    const from = viaDoors < direct ? gameState.world.heardThrough.position : this.position;
 
     // Its volume there, set BEFORE it may start a song: a first note must not
     // begin at some other loudness and drop
     this.instrument.updateVolume(
       this.hushCount > 0 ? 0 : getDistanceVolume(distance, this.audibleRange)
     );
+
+    this.instrument.updatePan(panOf(from));
 
     // Time to sing? Every song starts on its beat (nextSingBeat, on the
     // period's grid): its first note on the first frame at or past it
@@ -446,8 +467,7 @@ class Creature extends Entity {
     // doorway: a creature audible through a door (neighbor area OR an
     // in-level teleport) must be approached on its own side. And it must
     // be in front of the player, in sight (core/poleReach)
-    if (distance <= this.audibleRange) this._deriveReach(inActiveArea, direct);
-    else this._deriveReach(false, Infinity);
+    this._deriveReach(inActiveArea, direct);
 
     // Keep the absorbable list (key hint, R, the range badge) current
     this.updateAbsorbState();
@@ -475,15 +495,16 @@ class Creature extends Entity {
    * @param {{pitch:string, length:string, durationBeats?:number}} noteEvent -
    *   durationBeats: how long it sounds (the Theremin's: dots, and a tied
    *   note's whole run, included)
+   * @param {number} [pastBeats] - how long ago it was due to begin
    */
-  noteOn(noteEvent) {
+  noteOn(noteEvent, pastBeats = 0) {
     const beat = gameState.musicalClock ? gameState.musicalClock.getCurrentBeat() : 0;
     const beats = Number.isFinite(noteEvent.durationBeats)
       ? noteEvent.durationBeats
       : SongMatcher.lengthToBeats(noteEvent.length);
     this.soundingNotes.push({
       midi: midiOf(noteEvent.pitch),
-      endBeat: beat + beats,
+      endBeat: beat - pastBeats + beats,
     });
 
     if (this.look) this.look.noteOn();
@@ -604,6 +625,7 @@ class Creature extends Entity {
     };
 
     this._songTempo = clock.tempo;
+    this._songStartBeat = clock.getCurrentBeat() - Math.max(0, lateBeats);
     this.instrument
       .play({
         data: lateMs > 0 ? this.song.map(snap) : this.song,
@@ -627,6 +649,35 @@ class Creature extends Entity {
   }
 
   /**
+   * The game is paused: its song stops where it is, as the clock does. (Left
+   * to run, it sang on to its end against a standing clock, and the gates
+   * heard those notes as wrong ones.) A drone's line stops too, and goes on
+   * by itself (_updateDrone).
+   */
+  pauseSong() {
+    if (this.silenced || !this.instrument.playbackState.isPlaying) return;
+    this._songPaused = true;
+    this.instrument.stop();
+    // (stop lets the note it was waiting on out: unheard. update brings its
+    // volume back)
+    this.instrument.updateVolume(0);
+  }
+
+  /**
+   * Play goes on, and its song with it from the same place: drawn back by as
+   * much as it had sung (sing), so a note the pause broke off sounds for what
+   * is left of it, unreported, and the rest come on their beats.
+   */
+  resumeSong() {
+    if (!this._songPaused) return;
+    this._songPaused = false;
+    if (this.drone || this.silenced || this.hushed) return;
+    this._rejoining = true;
+    this.sing(gameState.musicalClock.getCurrentBeat() - this._songStartBeat);
+    this._rejoining = false;
+  }
+
+  /**
    * Stop current song (if playing)
    */
   stopSong() {
@@ -641,7 +692,7 @@ class Creature extends Entity {
    * pouring out of the pole, and never an ambient voice.
    */
   _deriveReach(inActiveArea, direct) {
-    const takeable = inActiveArea && direct <= this.absorbRange && !this.held && !this.ambient;
+    const takeable = inActiveArea && direct <= ABSORB_RANGE && !this.held && !this.ambient;
     this.reachScore = takeable ? reachScore(this, direct) : Infinity;
     this.isAbsorbable = this.reachScore < Infinity;
   }
@@ -722,6 +773,7 @@ class Creature extends Entity {
       velocity: { ...this.velocity },
       frozenBy: this._frozenBy ? [...this._frozenBy] : [],
       hushed: this.hushed,
+      handledBeat: this.handledBeat,
       ambientTriggered: Boolean(this.ambient && !this.ambientWaiting),
     };
   }
@@ -736,6 +788,7 @@ class Creature extends Entity {
     if (typeof state.elevation === 'number') this.elevation = state.elevation;
     if (state.frozenBy && state.frozenBy.length > 0) this._frozenBy = new Set(state.frozenBy);
     if (state.hushed) this.hush(null, true);
+    if (Number.isFinite(state.handledBeat)) this.handledBeat = state.handledBeat;
     // An ambient voice already singing goes on, on the phase its spec kept
     if (state.ambientTriggered && this.ambientWaiting) this._appear();
     if (state.velocity) {
@@ -1110,7 +1163,10 @@ class Creature extends Entity {
     if (this.held || this.silenced || this._pushing) return false;
     const from = this._rememberPlace();
     const moved = this._pushSteps(dx, dz);
-    if (moved) this._hushOnEntry(from);
+    if (moved) {
+      this.handledBeat = gameState.musicalClock ? gameState.musicalClock.getCurrentBeat() : 0;
+      this._hushOnEntry(from);
+    }
     return moved && !this.hushed;
   }
 

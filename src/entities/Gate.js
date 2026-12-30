@@ -29,6 +29,9 @@ const STALL_BEATS = 0.5;
 /** Now, or a world time (ms), in world beats. */
 const worldBeat = (ms = worldNow()) => (ms * worldTempo()) / 60000;
 
+/** The clock's beat now (0 where there is no clock). */
+const beatNow = () => (gameState.musicalClock ? gameState.musicalClock.getCurrentBeat() : 0);
+
 /** Every pitch a song names, as MIDI (chords and voices walked, rests skipped). */
 export function songMidis(song) {
   const midis = new Set();
@@ -57,6 +60,17 @@ function songKey(creature) {
   return key;
 }
 
+/** The pitches creature `e` sings, as MIDI. Per song array, likewise. */
+const creatureMidis = new WeakMap();
+function midisOf(e) {
+  let midis = creatureMidis.get(e.song);
+  if (!midis) {
+    midis = songMidis(e.song);
+    creatureMidis.set(e.song, midis);
+  }
+  return midis;
+}
+
 // Every gate is the same box: it fills its 3x3 cell when closed. ONE
 // geometry serves every gate in every area, flagged `userData.shared` so
 // Entity.dispose leaves it alone; each gate keeps its OWN material (its
@@ -72,8 +86,9 @@ GATE_GEOMETRY.userData.shared = true;
  *  - Its keys are the creatures in its ear as it opens, needed or not
  *    (_freezeKeys). They freeze: no force moves them.
  *  - Taking a key closes it, at the press of R (keyTaken); the same voice
- *    let out again in its ear opens it (_reopenIfReturned), and so does its
- *    song sung afresh.
+ *    let out again in its ear opens it (_reopenIfReturned), unless the
+ *    player has put a wrong voice there meanwhile (_jamsReopening), and so
+ *    does its song sung afresh.
  *  - Open, it judges nothing it hears, and hushes a creature that drifts or
  *    is pushed into its field (_watchField, Creature._hushOnEntry).
  *  - Closed, a wrong note flashes it red and locks it out — unless the world
@@ -158,6 +173,10 @@ class Gate extends Entity {
 
     // The songs of the keys taken from it since it last opened
     this._missing = [];
+    // When the first of them was taken (beat), and the pitches (MIDI) of the
+    // wrong voices the player has put in its ear since (_jamsReopening)
+    this._shutBeat = -Infinity;
+    this._jamPitches = new Set();
     this._awaitsKey = false; // shut for want of one, and nothing else (_lightNotes)
     // Its field while open: who was in it at the last look, and when that
     // was (_watchField)
@@ -393,11 +412,11 @@ class Gate extends Entity {
       // It knows nothing of what it hears: what it glows red for
       if (view.right.size === 0 && this._mismatchFlashUntil) wrong = this._flashedNotes;
     }
-    // Its key put back opens it, whatever else sounds (_reopenIfReturned): no
-    // note is in the way, so none is red, until its whole song is there and
+    // Its key put back opens it (_reopenIfReturned): no note is in the way,
+    // so none is red but those that jam it, until its whole song is there and
     // no key is on its way into or out of the pole (it sings there too)
     this._awaitsKey = this.shutByTake && (!whole || this._keyInPassing());
-    if (this._awaitsKey) wrong = NO_NOTES;
+    if (this._awaitsKey) wrong = wrong.filter((n) => this._jamPitches.has(midiOf(n.pitch)));
     if (this.isOpen) {
       isLit = () => true;
       wrong = NO_NOTES;
@@ -447,7 +466,10 @@ class Gate extends Entity {
     // against the target: `true` = the whole song landed, 'in-progress' = a
     // correct performance is underway, 'mismatch' = a wrong utterance ended.
     // (Re-judged only when the verdict could have changed.)
-    const result = this.capturedNotes.length > 0 ? evaluatePhrasesCached(this) : false;
+    let result = this.capturedNotes.length > 0 ? evaluatePhrasesCached(this) : false;
+    // A drone is reported once a bar, but it sounds all through it: a wrong
+    // one is in the way of a song shorter than its bar too
+    if ((result === true || result === 'in-progress') && this._wrongDrone()) result = 'mismatch';
 
     this._inProgress = result === 'in-progress';
     if (result === true) {
@@ -485,6 +507,16 @@ class Gate extends Entity {
     }
   }
 
+  /** Is a drone on a pitch its song never has sounding in its ear? */
+  _wrongDrone() {
+    for (const e of this._sourcesInEar(this._earScratch)) {
+      if (e.drone && !e.reachedFor && !e.hushed && !this._chordSet.has(midiOf(e.dronePitch))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Drop everything heard: nothing before now is judged again. */
   _forgetHeard() {
     this.capturedNotes = [];
@@ -492,13 +524,13 @@ class Gate extends Entity {
     this._lastJudgedStartBeat = undefined;
   }
 
-  /** Solid again, whatever had faded, and red (unless it only awaits a key). */
+  /** Solid again, whatever had faded, and red (unless it only awaits a key, and nothing jams it). */
   _rejectWrongNote() {
     this._fade = 0;
     this._inProgressSinceMs = null;
     this._applyLook();
     if (this._follower) this._flashedNotes = this._follower.newest();
-    if (!this._awaitsKey) this._flashMismatch();
+    if (!this._awaitsKey || this._jamPitches.size > 0) this._flashMismatch();
   }
 
   // --- Quiet: when a mismatch is not the player's mistake -------------------
@@ -772,15 +804,38 @@ class Gate extends Entity {
     const sameAreaPartner = face._sameAreaPartner();
     for (const e of soundSourcesOf(area.entities)) {
       const note = isSounding(e) ? e.currentNote : null;
+      // A wrong note holds it shut until its singer sings a right one: a
+      // voice between notes is no hole in it (ruled 2026-12-29)
+      if (!note && wrong && this._restsOnWrong(e) && this._faceHears(face, e, sameAreaPartner)) {
+        wrong.add(e);
+        this._wrongPitches.set(midiOf(e.currentNote.pitch), e.currentNote.pitch);
+      }
       if (note || (inEar && e.type === 'creature' && !e.silenced)) {
-        const range = Math.min(rangeOf(e, this.audibleRange), face.earRange);
-        if (face._distanceTo(e.position, sameAreaPartner) <= range) add(e, note);
+        if (this._faceHears(face, e, sameAreaPartner)) add(e, note);
       }
     }
     if (!gameState.world || !gameState.world.seamSourcesFor) return;
     for (const source of gameState.world.seamSourcesFor(area)) {
       if (this._hearsThroughDoors(face, partner, source)) add(source.entity, source.note);
     }
+  }
+
+  /** Is creature `e` between notes, the last one not in its chord? */
+  _restsOnWrong(e) {
+    return (
+      e.type === 'creature' &&
+      Boolean(e.currentNote) &&
+      !e.silenced &&
+      !e.hushed &&
+      !e.ambient &&
+      !this._chordSet.has(midiOf(e.currentNote.pitch))
+    );
+  }
+
+  /** Is a source of `face`'s own area within its ear? */
+  _faceHears(face, e, sameAreaPartner) {
+    const range = Math.min(rangeOf(e, this.audibleRange), face.earRange);
+    return face._distanceTo(e.position, sameAreaPartner) <= range;
   }
 
   /**
@@ -905,13 +960,16 @@ class Gate extends Entity {
         }
       }
     }
-    for (const face of away) if (!loaded.has(face)) WorldMemory.closeGate(face, songKey(creature));
+    for (const face of away) {
+      if (!loaded.has(face)) WorldMemory.closeGate(face, songKey(creature), beatNow());
+    }
     keys.clear();
   }
 
   /** Closed by the take of a key: nothing red, its edges lit once in the
    * colour of the voice that left. */
   _closeForTake(creature) {
+    if (this._missing.length === 0) this._shutBeat = beatNow();
     this._missing.push(songKey(creature));
     if (!this.isOpen) return; // another of its keys was taken before this one
     if (this.mode === 'chord') this._chordJudged = false;
@@ -974,13 +1032,17 @@ class Gate extends Entity {
 
   /**
    * Every key taken from it is back in its ear — the same song will do,
-   * whoever sings it: it opens again, whatever else sounds there, and those
-   * are its keys. (Judged afresh instead, a wrong voice left on the far side
-   * would jam a gate nobody can reach any more.)
+   * whoever sings it: it opens again, and those are its keys. Only a wrong
+   * voice the player put there SINCE it shut keeps it shut (_jamsReopening).
+   * One that was there before does not: left on the far side, it would jam a
+   * gate nobody can reach any more.
    */
   _reopenIfReturned() {
+    this._jamPitches.clear();
     if (this._missing.length === 0) return;
     const inEar = this._sourcesInEar(this._earScratch);
+    for (const e of inEar) if (this._jamsReopening(e)) this._addWrongPitches(e, this._jamPitches);
+    if (this._jamPitches.size > 0) return;
     const returned = [];
     for (const song of this._missing) {
       let back = null;
@@ -994,6 +1056,38 @@ class Gate extends Entity {
       returned.push(back);
     }
     this.open({ returned });
+  }
+
+  /**
+   * Is `e` a wrong voice the player let out, or pushed, into its ear since it
+   * shut (ruled 2026-12-29)? Where they could put it they can take it, so
+   * this never leaves a gate shut for good.
+   */
+  _jamsReopening(e) {
+    return (
+      e.type === 'creature' &&
+      Number.isFinite(e.handledBeat) &&
+      e.handledBeat > this._shutBeat &&
+      !e.held &&
+      !e.hushed &&
+      !e.reachedFor &&
+      this._addWrongPitches(e)
+    );
+  }
+
+  /**
+   * Does creature `e`'s song have a pitch its own never has?
+   * @param {?Set<number>} into - given those pitches (MIDI)
+   */
+  _addWrongPitches(e, into = null) {
+    let any = false;
+    for (const midi of midisOf(e)) {
+      if (!this._chordSet.has(midi)) {
+        any = true;
+        if (into) into.add(midi);
+      }
+    }
+    return any;
   }
 
   /** Is a key taken from it still in its ear: the pole on its way to it, or
@@ -1290,13 +1384,14 @@ class Gate extends Entity {
    * What it has become, for core/WorldMemory (its area is being pruned). What
    * it was hearing is not kept: a performance doesn't outlive its listener's
    * area.
-   * @returns {{gateId: ?string, isOpen: boolean, missing: string[], openings: number}}
+   * @returns {{gateId: ?string, isOpen: boolean, missing: string[], shutBeat: ?number, openings: number}}
    */
   saveState() {
     return {
       gateId: this.gateId,
       isOpen: this.isOpen,
       missing: [...this._missing],
+      shutBeat: this._missing.length > 0 ? this._shutBeat : null,
       openings: this.openings,
     };
   }
@@ -1309,6 +1404,7 @@ class Gate extends Entity {
   restoreState(state) {
     this.isOpen = this.alwaysOpen || Boolean(state.isOpen);
     this._missing = [...(state.missing || [])];
+    this._shutBeat = state.shutBeat ?? -Infinity;
     this.openings = state.openings || 0;
     this._applyLook();
   }
